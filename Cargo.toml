@@ -14,6 +14,18 @@ kongzilla-core = { path = "crates/kongzilla-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# The tests are the engine doing its actual work - equity over a range against
+# a range, a pass over twenty-two thousand flops - and unoptimised that work is
+# more than ten times slower than the same code in the browser. Optimised, the
+# suite runs in three seconds rather than forty, and the compile costs about a
+# second more on an incremental build.
+#
+# Only the optimisation level: the test profile still inherits the debug
+# assertions and the overflow checks from `dev`, so the tests catch everything
+# they caught before.
+[profile.test]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = true

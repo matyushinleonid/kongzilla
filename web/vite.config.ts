@@ -1,4 +1,6 @@
 /// <reference types="vitest" />
+import { availableParallelism } from "node:os";
+
 import { defineConfig } from "vite";
 
 import type { Plugin } from "vite";
@@ -28,6 +30,9 @@ function directoryIndexes(): Plugin {
     },
   };
 }
+
+/** How many test workers to run: every core but one, unless told otherwise. */
+const forks = Number(process.env.VITEST_FORKS) || Math.max(1, availableParallelism() - 1);
 
 export default defineConfig(({ mode }) => {
   // `vite build --mode standalone` produces one HTML file that runs from disk.
@@ -59,6 +64,16 @@ export default defineConfig(({ mode }) => {
       include: ["test/**/*.test.ts"],
       environment: "node",
       restoreMocks: true,
+      // One worker per core, less one left for whoever is waiting: the suite
+      // saturates every core it is given, and taking the last one makes the
+      // machine it is running on stop answering. `VITEST_FORKS` overrides it
+      // where nobody is waiting - a CI runner, or a spare machine.
+      //
+      // What made the difference was not this number but the shape of the
+      // files: vitest runs a file at a time in a worker, so the journeys are
+      // split into files of about the same length. One file of six thousand
+      // lines was one core working and the rest watching.
+      poolOptions: { forks: { maxForks: forks } },
     },
   };
 });

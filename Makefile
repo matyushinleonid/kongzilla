@@ -1,6 +1,11 @@
-.PHONY: help install run stop test check format build standalone wasm bench browser bench-web dist charts library ranking clean
+.PHONY: help install run stop test check format build standalone wasm bench browser bench-web dist charts library ranking toolchain clean
 
-RUST_IMAGE ?= rust:1.90-bookworm
+# Cargo runs in an image with the pinned toolchain already in it, built by
+# `make toolchain` the first time anything needs it. The plain `rust:1.90`
+# image does not carry the components `rust-toolchain.toml` asks for, so every
+# `docker run --rm` of it spent sixteen seconds fetching them and threw the
+# result away on exit.
+RUST_IMAGE ?= kongzilla-rust:1.90
 NODE_IMAGE ?= node:22-bookworm-slim
 PORT ?=
 
@@ -17,6 +22,7 @@ help:
 	@echo "make format    reformat Rust and web sources"
 	@echo "make wasm      build the engine into web/wasm for a local toolchain"
 	@echo "make browser   check fit, feel, touch, colour and grip in a real browser"
+	@echo "make toolchain build the cargo image (once; rerun to pick up a new toolchain)"
 	@echo "make bench-web what the engine costs in the browser"
 	@echo "make charts     re-read the solver screenshots into the preflop library"
 	@echo "make bench      time the preflop pass over all 22,100 flops"
@@ -34,12 +40,12 @@ run:
 stop:
 	docker compose --profile dev --profile prod down
 
-test:
+test: toolchain
 	$(CARGO) test --workspace
 	$(NPM) run typecheck
 	$(NPM) test
 
-check:
+check: toolchain
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) test --workspace
@@ -48,14 +54,21 @@ check:
 	$(NPM) test
 	$(NPM) run build
 
-format:
+format: toolchain
 	$(CARGO) fmt --all
 	$(NPM) run format
+
+# Built from the Dockerfile's own toolchain stage, so there is one description
+# of what the toolchain is. Only when it is missing: rebuilding it on every
+# target would give back the time it exists to save.
+toolchain:
+	@docker image inspect $(RUST_IMAGE) >/dev/null 2>&1 \
+	  || docker build --target rust-toolchain --tag $(RUST_IMAGE) .
 
 wasm:
 	docker build --target wasm-artifact --output type=local,dest=web/wasm .
 
-charts:
+charts: toolchain
 	python3 scripts/charts/parse_all.py
 	python3 scripts/charts/gen_charts.py
 	$(CARGO) fmt --all
@@ -87,13 +100,13 @@ bench-web: dist
 dist:
 	$(NPM) run build
 
-bench:
+bench: toolchain
 	$(CARGO) run --quiet --release -p kongzilla-core --example bench_preflop
 
-library:
+library: toolchain
 	$(CARGO) run --quiet -p kongzilla-core --example library_table
 
-ranking:
+ranking: toolchain
 	$(CARGO) run --release -p kongzilla-core --example gen_ranking \
 	  > crates/kongzilla-core/src/ranking_table.rs
 	$(CARGO) fmt --all
