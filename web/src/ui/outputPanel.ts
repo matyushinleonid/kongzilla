@@ -366,22 +366,59 @@ function overlapView(): Node[] {
 
 /* ----- equity matrix and graph -------------------------------------------- */
 
-function perClassEquity(): { equity: number[]; weight: number[] } | null {
+/** One hand of a cell: which, what it is worth, and how much of it is held. */
+export interface Held {
+  combo: number;
+  equity: number;
+  weight: number;
+}
+
+/** The hands of the range on this board, by matrix cell. */
+function perClassHands(): Held[][] | null {
   const data = equityByCombo();
   if (!data) return null;
-  const equity = new Array<number>(169).fill(0);
-  const weight = new Array<number>(169).fill(0);
+  const cells: Held[][] = Array.from({ length: 169 }, () => []);
   for (let combo = 0; combo < data.equity.length; combo += 1) {
-    const value = data.equity[combo];
-    if (value < 0) continue;
-    const cell = comboClass(combo);
-    equity[cell] += value * data.weight[combo];
-    weight[cell] += data.weight[combo];
+    const equity = data.equity[combo];
+    const weight = data.weight[combo];
+    if (equity < 0 || weight <= 0) continue;
+    cells[comboClass(combo)].push({ combo, equity, weight });
   }
-  for (let cell = 0; cell < 169; cell += 1) {
-    if (weight[cell] > 0) equity[cell] /= weight[cell];
+  return cells;
+}
+
+/**
+ * How much of some hands is worth at least `threshold`, and what each part is
+ * worth on average.
+ *
+ * By weight, the way every count in the app is: a hand played half the time is
+ * half a combination, whichever side of the line it falls.
+ */
+export function clearing(
+  hands: Held[],
+  threshold: number,
+): { weight: number; kept: number; share: number; equity: number; keptEquity: number } {
+  let weight = 0;
+  let kept = 0;
+  let worth = 0;
+  let keptWorth = 0;
+  for (const hand of hands) {
+    weight += hand.weight;
+    worth += hand.equity * hand.weight;
+    // A hand worth exactly the line is on it, and "at or above" includes it -
+    // but the number came through single precision, so "exactly" is close to.
+    if (hand.equity >= threshold - 1e-6) {
+      kept += hand.weight;
+      keptWorth += hand.equity * hand.weight;
+    }
   }
-  return { equity, weight };
+  return {
+    weight,
+    kept,
+    share: weight > 0 ? kept / weight : 0,
+    equity: weight > 0 ? worth / weight : 0,
+    keptEquity: kept > 0 ? keptWorth / kept : 0,
+  };
 }
 
 function comboClass(combo: number): number {
@@ -391,8 +428,8 @@ function comboClass(combo: number): number {
 function equityMatrixView(): Node[] {
   const gate = preflopEquityGate();
   if (gate) return gate;
-  const data = perClassEquity();
-  if (!data)
+  const hands = perClassHands();
+  if (!hands)
     return [
       note(
         "Needs a board and something to measure against: a hand in the dead cards, or both seats filled.",
@@ -401,6 +438,7 @@ function equityMatrixView(): Node[] {
 
   const grid = document.createElement("div");
   grid.className = "eq-matrix";
+  const cells: HTMLElement[] = [];
   for (let index = 0; index < 169; index += 1) {
     const cell = document.createElement("div");
     cell.className = "eq-cell";
@@ -416,22 +454,126 @@ function equityMatrixView(): Node[] {
     label.className = "eq-name";
     label.textContent = classLabels[index] ?? "";
     cell.append(label);
-    if (data.weight[index] > 0) {
-      const value = data.equity[index];
+    const whole = clearing(hands[index], 0);
+    if (whole.weight > 0) {
       cell.classList.add("on");
-      cell.style.setProperty("--equity", value.toFixed(3));
+      cell.style.setProperty("--equity", whole.equity.toFixed(3));
       const number = document.createElement("span");
       number.className = "eq-value num";
-      number.textContent = (value * 100).toFixed(0);
+      number.textContent = (whole.equity * 100).toFixed(0);
       cell.append(number);
-      cell.title = `${classLabels[index]}: ${(value * 100).toFixed(1)}%`;
     }
+    cells.push(cell);
     grid.append(cell);
   }
   return [
+    thresholdControl(hands, cells),
     grid,
     note("Every hand in the range, coloured by its equity. Red is behind, green is ahead."),
   ];
+}
+
+/**
+ * Holds the matrix to an equity: which part of each hand is worth at least so
+ * much against the other range.
+ *
+ * Over the matrix rather than under the range slider, because it changes
+ * nothing about the range - it is a way of reading this view, and the range
+ * slider is a way of changing what is held. A cell is split rather than
+ * dimmed: when three of AKs's four suits clear the line and one does not, the
+ * cell is three quarters coloured, from the bottom up, the way the range
+ * matrix fills a weight. Dimming a cell by its average said "this hand is
+ * three quarters good", which is a statement about no hand at all.
+ *
+ * Dragging moves styles on cells that are already there. Rebuilding the view
+ * would replace the slider under the pointer, and the drag with it.
+ */
+function thresholdControl(hands: Held[][], cells: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "eq-threshold";
+  const label = document.createElement("span");
+  label.className = "field-label";
+  label.textContent = "Equity ≥";
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "100";
+  slider.step = "1";
+  slider.className = "eq-threshold-slider";
+  slider.value = String(chrome.eqThreshold);
+  slider.setAttribute("aria-label", "Equity threshold");
+  slider.title =
+    "Colour only the part of each hand worth at least this much. Changes nothing about the range.";
+  const value = document.createElement("span");
+  value.className = "eq-threshold-value num";
+  const kept = document.createElement("span");
+  kept.className = "eq-threshold-kept";
+  row.append(label, slider, value, kept);
+
+  const shade = () => {
+    const percent = chrome.eqThreshold;
+    const threshold = percent / 100;
+    let held = 0;
+    let clear = 0;
+    hands.forEach((inCell, index) => {
+      const part = clearing(inCell, threshold);
+      if (part.weight <= 0) return;
+      held += part.weight;
+      clear += part.kept;
+      const cell = cells[index];
+      const cut = part.share < 1 - 1e-6;
+      cell.classList.toggle("cut", cut);
+      cell.classList.toggle("faint", cut && part.share < 0.5);
+      cell.style.setProperty("--kept", `${(part.share * 100).toFixed(1)}%`);
+      cell.style.setProperty("--kept-equity", part.keptEquity.toFixed(3));
+      cell.title = describeCell(index, inCell, part, percent);
+    });
+    value.textContent = `${percent}%`;
+    kept.textContent =
+      held > 0
+        ? `${combos(clear)} of ${combos(held)} combos · ${((clear / held) * 100).toFixed(0)}%`
+        : "";
+  };
+  slider.addEventListener("input", () => {
+    chrome.eqThreshold = Number(slider.value);
+    shade();
+  });
+  shade();
+  return row;
+}
+
+/**
+ * What a cell says when the pointer rests on it: the hand's equity, and each
+ * of its combinations with what it is worth.
+ *
+ * The suits are where a split cell comes from - on a two-heart board the
+ * hearts are the half that clears - so they are what the tooltip lists,
+ * strongest first, with a tick on the ones over the line.
+ */
+function describeCell(
+  index: number,
+  hands: Held[],
+  part: ReturnType<typeof clearing>,
+  percent: number,
+): string {
+  const lines = [`${classLabels[index]}: ${(part.equity * 100).toFixed(1)}%`];
+  if (percent > 0) {
+    lines.push(`${combos(part.kept)} of ${combos(part.weight)} combos at or above ${percent}%`);
+  }
+  const threshold = percent / 100;
+  for (const hand of [...hands].sort((a, b) => b.equity - a.equity || a.combo - b.combo)) {
+    const over = percent > 0 && hand.equity >= threshold - 1e-6;
+    const held = hand.weight < 0.999 ? ` (${(hand.weight * 100).toFixed(0)}% held)` : "";
+    lines.push(
+      `${over ? "✓" : "  "} ${comboName(hand.combo)} ${(hand.equity * 100).toFixed(1)}%${held}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/** A count of combinations, whole where it is whole. */
+function combos(value: number): string {
+  return Math.abs(value - Math.round(value)) < 0.05 ? value.toFixed(0) : value.toFixed(1);
 }
 
 interface Point {

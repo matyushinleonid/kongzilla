@@ -10,10 +10,17 @@
 
 import { chrome, repaint } from "../store";
 
-/** What counts as "still inside" for each window. */
+/**
+ * What counts as "still inside" for each window.
+ *
+ * An open category paints through the matrix and its suit breakdown, and in
+ * whichever colour the palette is on - so a press on any of those is work done
+ * inside the category, not a way out of it. A dialog sits over everything, and
+ * answering it is not a press on the page underneath.
+ */
 const INSIDE = {
-  suits: ".suit-popup, .matrix",
-  editing: ".edit-strip, .stat-row",
+  suits: ".suit-popup, .matrix, .sheet-backdrop",
+  editing: ".edit-strip, .stat-row, .matrix, .suit-popup, .swatch, .sheet-backdrop",
 };
 
 /**

@@ -1498,6 +1498,32 @@ body {
   gap: 6px;
 }
 
+/* The question before something that cannot be taken back: as narrow as the
+   save dialog, and its button in the colour of losing something. */
+.confirm-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 360px;
+  max-width: 100%;
+}
+
+.confirm-sheet .sheet-head {
+  margin-bottom: 0;
+}
+
+.confirm-body {
+  margin: 0;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.confirm-yes {
+  border-color: var(--bad);
+  color: var(--bad);
+  font-weight: 700;
+}
+
 /*
  * A chip whose chart is no longer what the chart says.
  *
@@ -2402,6 +2428,44 @@ body.resizing {
   opacity: 0.55;
 }
 
+/* The three regions of the matrix, ahead of the chips so they never scroll away. */
+.region-chip {
+  padding: 2px 6px;
+  font-weight: 700;
+}
+
+.region-chip.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+/*
+ * A category open for painting.
+ *
+ * The matrix paints inside it, so the hands it does not hold step back - still
+ * there, still readable, plainly not what a press is about - and the strip
+ * along each remaining cell's foot is always drawn, a little taller, because
+ * how much of the category is painted is the question being worked on.
+ */
+.matrix.scoped .cell:not(.member) {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.matrix.scoped .cell.member {
+  cursor: cell;
+}
+
+.matrix.scoped .cell.grouped::after {
+  height: 5px;
+  box-shadow: inset 0 1px 0 var(--cell-edge-on);
+}
+
+.suit-popup.scoped .suit-cell.outside {
+  opacity: 0.3;
+  cursor: default;
+}
+
 /* A painted chip wears its colour along the foot, like a cell does. */
 .combo-chip[data-colour]:not([data-colour="none"]) {
   border-color: var(--mark);
@@ -2868,6 +2932,63 @@ body.resizing {
 .eq-cell.on {
   background: color-mix(in srgb, var(--good) calc(var(--equity) * 100%), var(--bad));
   border-color: var(--cell-edge-on);
+}
+
+/*
+ * Held to an equity: the part of the hand that clears the line keeps its
+ * colour - what that part is worth - filled from the bottom the way the range
+ * matrix fills a weight, and the rest goes back to the ground. The edge keeps
+ * the colour of the whole hand, so a hand none of which clears is still
+ * visibly a hand in the range rather than an empty cell.
+ */
+.eq-cell.on.cut {
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--good) calc(var(--kept-equity) * 100%), var(--bad)) 0 var(--kept),
+    var(--cell-empty) var(--kept) 100%
+  );
+  border-color: color-mix(in srgb, var(--good) calc(var(--equity) * 100%), var(--bad));
+}
+
+/* Mostly ground, so the writing goes back to the ground's ink. */
+.eq-cell.on.faint .eq-name,
+.eq-cell.on.faint .eq-value {
+  color: var(--cell-ink);
+}
+
+/*
+ * The threshold, on a grid rather than a wrapping row: the count under it
+ * changes length as the slider moves, and in a row that wraps, a shorter count
+ * pulled itself up beside the slider and squeezed it to a third of its width -
+ * under the pointer, in the middle of a drag. Here the count has a line of its
+ * own and the slider keeps its width whatever it says.
+ */
+.eq-threshold {
+  display: grid;
+  grid-template-columns: auto minmax(60px, 1fr) 3.2em;
+  align-items: center;
+  column-gap: 6px;
+  margin-bottom: 4px;
+}
+
+.eq-threshold-slider {
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.eq-threshold-value {
+  text-align: right;
+}
+
+.eq-threshold-kept {
+  grid-column: 2 / -1;
+  text-align: right;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The hand, named where the range matrix names it. */

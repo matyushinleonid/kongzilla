@@ -21,16 +21,30 @@ import {
   comboStats,
   markColour,
   mutate,
+  paintCombos,
+  palette,
   peekAt,
   repaint,
   revision,
+  scope,
+  scopeName,
   state,
   statDefs,
 } from "../store";
-import { SUIT_GLYPH } from "./cards";
+import { SUIT_GLYPH, classRegion, comboClass } from "./cards";
 import { press, touchOnly } from "./press";
 
 let painting: number | null = null;
+
+/**
+ * The colour a press inside an open category is laying down, or "none" when it
+ * is taking colour off, for as long as the button is held.
+ *
+ * Decided once, by the first cell, and then dragged: the same rule the range
+ * brush follows, so sweeping across a row of hands does one thing to all of
+ * them rather than flipping each one it crosses.
+ */
+let scopeBrush: string | null = null;
 
 /** Suits in the order the popup lays them out, and the cards elsewhere. */
 const SUITS = ["s", "h", "d", "c"] as const;
@@ -51,11 +65,7 @@ export function createMatrix(): HTMLElement {
     cell.dataset.index = String(index);
     cell.tabIndex = -1;
 
-    const row = Math.floor(index / 13);
-    const col = index % 13;
-    if (row === col) cell.classList.add("pair");
-    else if (row < col) cell.classList.add("suited");
-    else cell.classList.add("offsuit");
+    cell.classList.add(classRegion(index));
 
     const label = document.createElement("span");
     label.className = "cell-label";
@@ -68,9 +78,23 @@ export function createMatrix(): HTMLElement {
 
     press(cell, {
       act: (event) => {
-        const erase = event.button === 2 || state().classWeights[index] > 0;
-        painting = erase ? 0 : chrome.brush;
-        apply(index);
+        // With a category open the matrix paints inside it, and the range is
+        // left alone: a press on a hand the category does not hold does
+        // nothing, rather than quietly changing what is in the range.
+        const scoped = scopedCells();
+        if (scoped !== null) {
+          const inCell = scoped.get(index) ?? [];
+          if (inCell.length > 0) {
+            const colour = state().colour;
+            const all = inCell.every(([, painted]) => painted === colour);
+            scopeBrush = event.button === 2 || all ? "none" : colour;
+            paintScope(index);
+          }
+        } else {
+          const erase = event.button === 2 || state().classWeights[index] > 0;
+          painting = erase ? 0 : chrome.brush;
+          apply(index);
+        }
         // A finger has no hover to open the breakdown with, so a tap leaves it
         // showing the cell it just painted.
         if (event.pointerType === "touch" && chrome.suitCell === null) {
@@ -88,7 +112,8 @@ export function createMatrix(): HTMLElement {
       },
     });
     cell.addEventListener("pointerenter", () => {
-      if (painting !== null) apply(index);
+      if (scopeBrush !== null) paintScope(index);
+      else if (painting !== null) apply(index);
       // The breakdown follows the pointer unless one has been pinned.
       if (chrome.suitCell === null && chrome.suitPeek !== index) {
         chrome.suitPeek = index;
@@ -114,6 +139,7 @@ export function createMatrix(): HTMLElement {
   window.addEventListener("pointerup", () => {
     painting = null;
     suitBrush = null;
+    scopeBrush = null;
   });
 
   frame.append(grid, createSuitPopup());
@@ -123,6 +149,34 @@ export function createMatrix(): HTMLElement {
 function apply(index: number): void {
   const weight = painting ?? 0;
   mutate((engine) => engine.setClassWeight(index, weight));
+}
+
+/**
+ * The open category's hands, by matrix cell, with the colour each wears - or
+ * `null` when no category is open and the matrix is editing the range.
+ */
+function scopedCells(): Map<number, Array<[combo: number, colour: string]>> | null {
+  const hands = scope();
+  if (hands === null) return null;
+  const cells = new Map<number, Array<[number, string]>>();
+  for (const [combo, , colour] of hands) {
+    const at = comboClass(combo);
+    const held = cells.get(at);
+    if (held) held.push([combo, colour]);
+    else cells.set(at, [[combo, colour]]);
+  }
+  return cells;
+}
+
+/** Lays the brush on the category's hands in one cell, as one change. */
+function paintScope(index: number): void {
+  const brush = scopeBrush;
+  const inCell = scopedCells()?.get(index);
+  if (brush === null || !inCell) return;
+  paintCombos(
+    inCell.filter(([, colour]) => colour !== brush).map(([combo]) => combo),
+    brush,
+  );
 }
 
 /**
@@ -188,9 +242,16 @@ export function renderMatrix(frame: HTMLElement): void {
 
   // Everything else is about the range and the board, so it is redrawn when
   // those move and not when the pointer does.
-  const from = `${revision()}/${chrome.hovered}/${chrome.hoveredBand}/${view.filtersEnabled}/${chrome.visible}`;
+  const from = `${revision()}/${chrome.hovered}/${chrome.hoveredBand}/${view.filtersEnabled}/${chrome.visible}/${chrome.editing}/${chrome.editingBand}/${chrome.preflopRunning}`;
   if (from === before.from) return;
   before.from = from;
+
+  // A category open for painting turns the matrix into its painter: the hands
+  // it holds stay, everything else steps back, and each cell's foot shows how
+  // its share of the category is painted.
+  const scoped = scopedCells();
+  const named = scoped === null ? "" : scopeName();
+  grid.classList.toggle("scoped", scoped !== null);
 
   // Hovering a statistic is a question being asked right now, so it wins the
   // glow; the cut keeps its own marker underneath either way.
@@ -234,10 +295,21 @@ export function renderMatrix(frame: HTMLElement): void {
 
     // The colour mark only earns its space once there is more than one colour
     // to tell apart. With a single colour it says nothing the cell does not.
-    const colours = view.classColours[index] ?? [];
-    const marked = view.coloursUsed > 1 && colours.slice(1).some((share) => share > 0);
-    cell.classList.toggle("grouped", marked);
-    cell.style.setProperty("--groups", marked ? stripe(colours) : "transparent");
+    if (scoped !== null) {
+      const inCell = scoped.get(index);
+      cell.classList.toggle("member", inCell !== undefined);
+      cell.classList.toggle("grouped", inCell !== undefined);
+      cell.style.setProperty("--groups", inCell ? stripe(paintShares(inCell)) : "transparent");
+      cell.title = inCell
+        ? scopeTitle(classLabels[index] ?? "", named, inCell, view.colour)
+        : `${classLabels[index]} — no ${named} hands here`;
+    } else {
+      cell.classList.remove("member");
+      const colours = view.classColours[index] ?? [];
+      const marked = view.coloursUsed > 1 && colours.slice(1).some((share) => share > 0);
+      cell.classList.toggle("grouped", marked);
+      cell.style.setProperty("--groups", marked ? stripe(colours) : "transparent");
+    }
 
     // A suited cell holding only some of its suits says which, in pips: the one
     // place a suit is unambiguous, since each combination of a suited hand is
@@ -261,6 +333,35 @@ export function renderMatrix(frame: HTMLElement): void {
       if (!holder) cell.append(into);
     }
   }
+}
+
+/**
+ * How the category's hands in one cell are painted, as shares by palette slot.
+ *
+ * Always drawn while a category is open, even with one colour in use: here the
+ * strip is the answer to the question being worked on - which of these have I
+ * painted - and with one colour that is exactly the part an unpainted cell
+ * leaves bare.
+ */
+function paintShares(inCell: Array<[number, string]>): number[] {
+  const shares = new Array<number>(palette().length + 1).fill(0);
+  for (const [, colour] of inCell) shares[colourSlot(colour)] += 1 / inCell.length;
+  return shares;
+}
+
+/** What a press on a cell will do while a category is open. */
+function scopeTitle(
+  label: string,
+  named: string,
+  inCell: Array<[number, string]>,
+  colour: string,
+): string {
+  const count = inCell.length;
+  const painted = inCell.filter(([, wears]) => wears === colour).length;
+  const hands = `${count} ${named} ${count === 1 ? "combo" : "combos"}`;
+  return painted === count
+    ? `${label} — ${hands}, all ${colour}. Click to unpaint.`
+    : `${label} — ${hands}, ${painted} ${colour}. Click to paint ${colour}.`;
 }
 
 /** The suit breakdown of one cell, which follows the pointer. */
@@ -322,6 +423,14 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
   // such hand as two queens of spades.
   const combos = cellCombos(cell);
   const byKey = new Map(combos.map((combo) => [`${combo.name[1]}${combo.name[3]}`, combo]));
+  // The category open for painting, if there is one: its hands are the ones a
+  // press here paints, and the others step back the way they do on the matrix.
+  const hands = scope();
+  const members =
+    hands === null
+      ? null
+      : new Map(hands.map(([combo, , colour]) => [combo, colour] as [number, string]));
+  popup.classList.toggle("scoped", members !== null);
 
   const label = classLabels[cell] ?? "";
   const pinned = chrome.suitCell === cell;
@@ -364,7 +473,9 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
     // suit belongs to that one.
     table.className = "suit-grid one-row";
     for (const suit of SUITS) table.append(header(suit));
-    for (const suit of SUITS) table.append(suitCell(byKey.get(`${suit}${suit}`), filtersOn));
+    for (const suit of SUITS) {
+      table.append(suitCell(byKey.get(`${suit}${suit}`), filtersOn, members));
+    }
   } else {
     // Two cards, two axes - and which axis is which card has to be written
     // down. A bare pip down the side and a bare pip across the top leaves the
@@ -377,7 +488,7 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
     for (const first of SUITS) {
       table.append(header(first, high));
       for (const second of SUITS) {
-        table.append(suitCell(byKey.get(`${first}${second}`), filtersOn));
+        table.append(suitCell(byKey.get(`${first}${second}`), filtersOn, members));
       }
     }
   }
@@ -416,6 +527,7 @@ function header(suit: string, rank?: string): HTMLElement {
 function suitCell(
   combo: ReturnType<typeof cellCombos>[number] | undefined,
   filtersOn: boolean,
+  members: Map<number, string> | null,
 ): HTMLElement {
   const element = document.createElement("button");
   element.type = "button";
@@ -462,6 +574,26 @@ function suitCell(
         held && combo.colour !== "none" ? `, ${combo.colour}` : ""
       }`;
 
+  // Inside an open category a press paints this one hand, if the category
+  // holds it, and does nothing to the range either way.
+  const member = members?.get(combo.index);
+  element.classList.toggle("member", member !== undefined);
+  element.classList.toggle("outside", members !== null && member === undefined);
+  if (members !== null) {
+    const colour = state().colour;
+    element.title =
+      member === undefined
+        ? `${combo.name} — not ${scopeName()}`
+        : member === colour
+          ? `${combo.name} — ${colour}. Click to unpaint.`
+          : `${combo.name} — ${member === "none" ? "unpainted" : member}. Click to paint ${colour}.`;
+  }
+  const paintMember = () => {
+    const brush = scopeBrush;
+    if (brush === null || member === undefined || member === brush) return;
+    paintCombos([combo.index], brush);
+  };
+
   const paint = () => {
     const wanted = suitBrush ?? 0;
     mutate((engine) => engine.setComboWeight(combo.index, wanted));
@@ -469,13 +601,21 @@ function suitCell(
   press(element, {
     act: (event) => {
       event.stopPropagation();
+      if (members !== null) {
+        if (member === undefined) return;
+        const colour = state().colour;
+        scopeBrush = event.button === 2 || member === colour ? "none" : colour;
+        paintMember();
+        return;
+      }
       // The same rule the matrix uses: press a hand that is in to take it out.
       suitBrush = combo.weight > 0 ? 0 : chrome.brush;
       paint();
     },
   });
   element.addEventListener("pointerenter", () => {
-    if (suitBrush !== null) paint();
+    if (members !== null) paintMember();
+    else if (suitBrush !== null) paint();
     // One combination rather than the cell: pointing at the ace of spades with
     // the king of spades asks about that hand and no other.
     peekAt(chrome.suitCell ?? chrome.suitPeek, combo.index);

@@ -296,6 +296,16 @@ export const BINDINGS: Binding[] = [
     run: (context) => context.actions.copyLink(),
   },
   {
+    // Ctrl+N is the first choice, and a browser opens a window with it before
+    // the page hears a thing. A bare letter is safe for something this
+    // drastic only because it asks first.
+    keys: "N",
+    group: "Session",
+    does: "Start over, after asking",
+    match: (event) => plain(event, "n"),
+    run: (context) => context.actions.startOver(),
+  },
+  {
     keys: "Ctrl+S",
     group: "Session",
     does: "Save to a file",

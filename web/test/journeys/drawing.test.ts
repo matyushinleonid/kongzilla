@@ -780,7 +780,13 @@ describe("the equity matrix", () => {
       expect(value.textContent).toMatch(/^\d+$/);
       expect(Number(value.textContent)).toBeGreaterThanOrEqual(0);
       expect(Number(value.textContent)).toBeLessThanOrEqual(100);
-      expect(element.title).toMatch(/: \d+\.\d%$/);
+      // The hand and its equity first, then every combination of it with its
+      // own, which is where a cell split by the threshold comes from.
+      const [first, ...combos] = element.title.split("\n");
+      expect(first).toMatch(/: \d+\.\d%$/);
+      expect(combos.length).toBeGreaterThan(0);
+      for (const line of combos)
+        expect(line).toMatch(/^\s+[2-9TJQKA][shdc][2-9TJQKA][shdc] \d+\.\d%$/);
     }
     // A hand not in the range is still named, and says nothing else.
     const bare = cells.find((element) => !element.classList.contains("on"))!;

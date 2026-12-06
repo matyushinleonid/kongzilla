@@ -1,22 +1,21 @@
 /** The starting-hand panel: the matrix, the sliders, the quick buttons, the text. */
 
 import {
-  bandCombos,
   chrome,
-  equityBuckets,
   library,
   markColour,
   mutate,
+  paintCombos,
   presets,
   rankings,
   repaint,
+  scope,
+  scopeName,
   sliderStops,
   state,
-  statCombos,
-  statDefs,
 } from "../store";
 import { track } from "../analytics";
-import { SUIT_GLYPH } from "./cards";
+import { SUIT_GLYPH, classRegion, comboClass } from "./cards";
 import { createMatrix, renderMatrix } from "./matrix";
 import type { LibraryEntry } from "../types";
 
@@ -773,19 +772,45 @@ function renderEditStrip(strip: HTMLElement): void {
     return;
   }
   // A rung of the ladder or a band of equity: two ways of naming a part of the
-  // range, and the same row of hands underneath either.
-  const def = index === null ? null : statDefs.find((candidate) => candidate.index === index);
-  const named =
-    index !== null
-      ? (def?.label ?? "")
-      : (equityBuckets().find((bucket) => bucket.key === band)?.label ?? "");
-  const hands = index !== null ? statCombos(index) : bandCombos(band!);
+  // range, and the same row of hands underneath either. A dealt hand has no
+  // hands to paint, and the strip is not shown for one.
+  const named = scopeName();
+  const hands = scope() ?? [];
   strip.hidden = false;
 
   const label = document.createElement("span");
   label.className = "field-label";
   const colour = state().colour;
   label.textContent = `${named} — ${hands.length} combos, strongest first, painting ${colour}`;
+  label.title = "While this is open, the matrix paints these hands too: a cell, or one suit of it.";
+
+  // The three regions of the matrix, as buttons: "the suited ones" is how a
+  // reader says it, and finding them among the chips one by one is not.
+  const regions = REGIONS.map(([region, word]) => {
+    const inRegion = hands.filter(([combo]) => classRegion(comboClass(combo)) === region);
+    const all = inRegion.length > 0 && inRegion.every(([, , painted]) => painted === colour);
+    const brush = all ? "none" : colour;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn region-chip";
+    button.dataset.region = region;
+    button.textContent = `${word} ${inRegion.length}`;
+    button.disabled = inRegion.length === 0;
+    button.classList.toggle("active", all);
+    button.title =
+      inRegion.length === 0
+        ? `No ${word.toLowerCase()} hands here`
+        : all
+          ? `Unpaint the ${word.toLowerCase()} ones`
+          : `Paint the ${word.toLowerCase()} ones ${colour}`;
+    button.addEventListener("click", () =>
+      paintCombos(
+        inRegion.filter(([, , painted]) => painted !== brush).map(([combo]) => combo),
+        brush,
+      ),
+    );
+    return button;
+  });
 
   const close = document.createElement("button");
   close.type = "button";
@@ -812,8 +837,14 @@ function renderEditStrip(strip: HTMLElement): void {
     return button;
   });
 
-  strip.replaceChildren(label, ...buttons, close);
+  strip.replaceChildren(label, ...regions, ...buttons, close);
 }
+
+const REGIONS: Array<[ReturnType<typeof classRegion>, string]> = [
+  ["pair", "Pairs"],
+  ["suited", "Suited"],
+  ["offsuit", "Offsuit"],
+];
 
 function handle(className: string, label: string): HTMLInputElement {
   const input = document.createElement("input");

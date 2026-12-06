@@ -1,7 +1,8 @@
 import { track } from "../analytics";
-import { chrome, mutate, restore, runPreflop, snapshot, state } from "../store";
+import { chrome, mutate, restore, runPreflop, snapshot, startOver, state } from "../store";
 import { shareLink } from "../share";
 import { imageName, rangeImage } from "./rangeImage";
+import { confirmAction } from "./confirm";
 import { saveAs } from "./saveAs";
 import { cycleTheme, themeLabel } from "./theme";
 
@@ -99,6 +100,33 @@ export function createMenuBar(): {
   });
   const load = action("Load", () => picker.click());
 
+  /*
+   * Starting over, which used to be "open the address without the part after
+   * the #" - true, and something nobody would think of. It wipes the session
+   * rather than going back to the chart a first visit opens on: a reader
+   * pressing this has a spot of their own to put in, and would only have to
+   * clear the chart away first.
+   *
+   * Not through `action`: that one says "Done" on the button, which here is
+   * true of a press of Cancel as well, and the matrix going empty says it
+   * better anyway.
+   */
+  const fresh = document.createElement("button");
+  fresh.type = "button";
+  fresh.className = "btn new-session";
+  fresh.textContent = "New";
+  fresh.title = `Start over with nothing on the table (${KEYS.New})`;
+  fresh.addEventListener("click", async () => {
+    const sure = await confirmAction({
+      title: "Start over?",
+      body:
+        "Every range, the board, the dead cards, the dealt hands and the painting go. Back " +
+        "will not bring them back: save the session or copy its link first to keep it.",
+      confirm: "Start over",
+    });
+    if (sure) startOver();
+  });
+
   const picker = document.createElement("input");
   picker.type = "file";
   picker.accept = "application/json";
@@ -194,6 +222,7 @@ export function createMenuBar(): {
     theme,
     copyRange,
     copyLink,
+    fresh,
     save,
     load,
     image,
@@ -221,12 +250,14 @@ export function createMenuBar(): {
       copyLink: () => copyLink.click(),
       image: () => image.click(),
       keys: () => keys.click(),
+      startOver: () => fresh.click(),
     },
   };
 }
 
 /** Which key presses each title-bar button, for its tooltip. */
 const KEYS: Record<string, string> = {
+  New: "N",
   "Copy range": "C",
   "Copy link": "L",
   Save: "Ctrl+S",

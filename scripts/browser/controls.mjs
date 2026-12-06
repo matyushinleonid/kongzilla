@@ -73,11 +73,20 @@ await drive("Taking hold of the controls", async ({ browser, report, url }) => {
   await settle(page);
   await page.evaluate(() => document.querySelectorAll(".seat")[0].click());
   await settle(page, 300);
+  // The equity matrix, whose threshold is only on screen once there is
+  // something to measure against - which there now is.
+  await page.evaluate(() =>
+    document.querySelector('.output-tab[data-tab="eq-matrix"]')?.click(),
+  );
+  await settle(page, 150);
   await page.hover(REVEAL);
   await settle(page, 200);
 
   const found = await page.evaluate(sliders, null);
   if (found.length < 5) report(`only ${found.length} sliders on screen, expected more`);
+  if (!found.some(({ what }) => what.startsWith("eq-threshold-slider"))) {
+    report("the equity threshold is not among the sliders on screen");
+  }
 
   for (const { index } of found) {
     // Pointed at again before each one: the widest of these lives in a popup
