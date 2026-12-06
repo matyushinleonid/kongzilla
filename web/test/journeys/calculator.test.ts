@@ -7,9 +7,9 @@
  * reader can check on paper, which is the only reason to have it on screen.
  */
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
-import { chrome, state } from "../../src/store";
+import { chrome, preflopEquityReady, state } from "../../src/store";
 import {
   type App,
   useApp,
@@ -93,6 +93,45 @@ describe("what a call costs and what it is worth", () => {
     expect(clear.hidden).toBe(true);
     app.teardown();
   }, 30000);
+
+  test("the equity it prices is the one the strip is showing", async () => {
+    // Two ways of working out the same number, and before the flop both of
+    // them sample: the pot's report draws hands, the pass over the flops draws
+    // runouts. They land a tenth of a per cent apart, and the calculator used
+    // to print its own while the strip printed the other - which reads as one
+    // of them being wrong rather than as two estimates of one thing.
+    const app = await open();
+    type(app, "TT+, AK");
+    seats2(app)[1].click();
+    app.render();
+    type(app, "TT");
+    app.render();
+    // Both answers have to be on the table, or the check is checking nothing:
+    // the pot's report, and the pass over the flops the other one comes from.
+    await vi.waitFor(() => expect(state().equity).not.toBeNull(), { timeout: 30000 });
+    const run = Array.from(app.stats.querySelectorAll<HTMLButtonElement>(".btn")).find((button) =>
+      /Calculate over|Add equity/.test(button.textContent ?? ""),
+    );
+    run?.click();
+    await vi.waitFor(
+      () => {
+        app.render();
+        expect(preflopEquityReady()).toBe(true);
+      },
+      { timeout: 60000 },
+    );
+
+    typeIn(field(app, "bet"), 22.2);
+    typeIn(field(app, "pot"), 38);
+
+    const strip = state().equity!.players[state().equitySeats.indexOf(state().active)]!.equity;
+    const said = Number(line(app, "EV call").note.match(/at ([\d.]+)%/)![1]);
+    expect(said).toBeCloseTo(strip * 100, 2);
+    // And the value on the line is that equity priced against the pot.
+    const ev = strip * 38 - (1 - strip) * 22.2;
+    expect(line(app, "EV call").number).toBeCloseTo(Math.abs(ev), 1);
+    app.teardown();
+  }, 60000);
 
   test("the price of a call, worked out from the pot and the bet", async () => {
     const app = await spot();

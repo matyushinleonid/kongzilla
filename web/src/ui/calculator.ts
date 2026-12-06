@@ -305,17 +305,23 @@ export function createCalculator(): { element: HTMLElement; render: () => void }
 /**
  * The range's equity against whoever it is being measured against.
  *
- * Two ways of knowing it, and the better one is not always to hand. Hand by
- * hand is exact and answers about any named seat, but before the flop it comes
- * from the pass over the flops, which is a second of work nobody asked for
- * here. The pot's own report is worked out whenever the seats are, on any
- * street - it is the number already on the seat's tile - and it answers about
- * the whole pot rather than about one seat in it. So it stands in wherever
- * that is the same question: against everybody, or at a table of two, where
- * everybody is the one other range.
+ * Two ways of knowing it, and where both can answer they must not answer
+ * differently. The pot's own report is the number already on screen - on the
+ * seat's tile and in the strip - and it is what a reader checks this line
+ * against. Hand by hand is the same quantity reached another way: on a board
+ * it is enumerated and agrees, but before the flop it comes from the pass over
+ * the flops, which samples the runouts. Two samples of one number land a tenth
+ * of a per cent apart, and the calculator was printing its one while the strip
+ * printed the other - which reads as one of them being wrong.
+ *
+ * So the report goes first wherever it answers this question: against
+ * everybody, or at a table of two, where everybody is the one other range.
+ * Hand by hand stands in where it cannot - a named seat at a table of three -
+ * and for any part of the range smaller than the whole, which the report knows
+ * nothing about.
  */
 function rangeEquity(held: Equities | null): number | null {
-  return (held && meanOver(held, null)) ?? reportedEquity();
+  return reportedEquity() ?? (held && meanOver(held, null));
 }
 
 /** What the pot's own equity report says the active seat is worth. */
