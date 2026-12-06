@@ -601,11 +601,16 @@ impl Session {
     /// with them so the letters stay in order - a table with a gap at B reads
     /// as a bug rather than as a choice.
     pub fn remove_seat(&mut self, index: usize) -> bool {
-        let Some(player) = self.players.get(index) else {
+        if self.players.get(index).is_none() {
             return false;
-        };
-        let ranges = self.players.iter().filter(|p| !p.is_hand()).count();
-        if !player.is_hand() && ranges <= 2 {
+        }
+        // Two sides is the floor, and a dealt hand is a side: it is something
+        // to measure against everywhere else in here, so it counts here too.
+        // Counting ranges instead left a table of two ranges and a hand with a
+        // cross on every tile and nothing it could take away - the panel shows
+        // the cross whenever there are more than two seats, and a button that
+        // refuses what it offers reads as a broken one.
+        if self.players.len() <= 2 {
             return false;
         }
         self.players.remove(index);
@@ -3882,7 +3887,7 @@ mod tests {
     #[test]
     fn a_hand_can_always_be_taken_away_and_the_letters_close_up() {
         let mut session = session_on("Kh 7d 2c", "22+");
-        let seat = session.add_hand(Combo::parse("AsKs").unwrap()).unwrap();
+        session.add_hand(Combo::parse("AsKs").unwrap()).unwrap();
         assert_eq!(
             session
                 .players()
@@ -3892,13 +3897,19 @@ mod tests {
             vec!["Range A", "Range B", "AsKs"]
         );
 
-        // Two ranges is the floor, so neither of those goes.
-        assert!(!session.remove_seat(0));
-        // A hand is not a range and does not count towards it.
-        assert!(session.remove_seat(seat));
+        // Three seats, so any of them may go - a hand is a side like any
+        // other, and the one range left still has something to play against.
+        assert!(session.remove_seat(0));
+        assert_eq!(session.players().len(), 2);
+        assert!(!session.remove_seat(0), "two sides is the floor");
+        // The cards of the hand already at the table are out of the deck, so
+        // the next one is dealt from what is left.
+        let another = session.add_hand(Combo::parse("9h9s").unwrap()).unwrap();
+        assert!(session.remove_seat(another));
         assert_eq!(session.players().len(), 2);
 
-        // And a hand in the middle leaves the letters in order behind it.
+        // And the letters close up over whatever is taken away: they count
+        // the ranges and step over the hands standing between them.
         let middle = session.add_hand(Combo::parse("AdQd").unwrap()).unwrap();
         session.add_seat();
         assert!(session.remove_seat(middle));
@@ -3908,7 +3919,7 @@ mod tests {
                 .iter()
                 .map(|p| p.name.as_str())
                 .collect::<Vec<_>>(),
-            vec!["Range A", "Range B", "Range C"]
+            vec!["Range A", "AsKs", "Range B"]
         );
     }
 

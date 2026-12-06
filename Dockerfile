@@ -3,11 +3,19 @@
 # ---------------------------------------------------------------------------
 # Rust: the analysis engine, and the same engine compiled to WebAssembly.
 # ---------------------------------------------------------------------------
-FROM rust:1.90-bookworm AS rust-base
+# The toolchain this repo pins, installed into an image rather than into every
+# container started from one. `rust-toolchain.toml` asks for a channel, two
+# components and a target that the base image does not carry, so the first
+# cargo command in a container fetches them - and with `docker run --rm` that
+# is every cargo command: sixteen seconds of downloading, thrown away on exit.
+# `make toolchain` builds this stage once and the Makefile runs cargo in it.
+FROM rust:1.90-bookworm AS rust-toolchain
 ENV CARGO_TERM_COLOR=always
-RUN rustup component add rustfmt clippy \
- && rustup target add wasm32-unknown-unknown \
- && cargo install wasm-bindgen-cli --version 0.2.128 --locked
+COPY rust-toolchain.toml /tmp/
+RUN cd /tmp && rustup show && rm rust-toolchain.toml
+
+FROM rust-toolchain AS rust-base
+RUN cargo install wasm-bindgen-cli --version 0.2.128 --locked
 WORKDIR /app
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
