@@ -118,6 +118,7 @@ describe("starting over", () => {
   test("Start over leaves the app as an empty session would, whatever was open", async () => {
     const app = await busy();
     const kept = { theme: chrome.theme, columns: structuredClone(chrome.columns) };
+    expect(app.range.querySelectorAll("[inert]").length).toBeGreaterThan(0);
     newButton(app).click();
     answer("yes").click();
     await settle(app);
@@ -144,6 +145,11 @@ describe("starting over", () => {
     expect(chrome.pot).toBe(0);
     expect(chrome.bet).toBe(0);
     expect(chrome.eqThreshold).toBe(0);
+    // The category was open over the matrix, so the range controls were off:
+    // a fresh table has them all back on, and no frame round the matrix.
+    expect(app.range.classList.contains("scoped")).toBe(false);
+    expect(app.range.querySelector<HTMLElement>(".paint-caption")!.hidden).toBe(true);
+    expect(app.range.querySelectorAll("[inert]")).toHaveLength(0);
     expect(chrome.output).toBe("groups");
     expect(chrome.cut).toBeNull();
     expect(chrome.libraryStack).not.toBe("");

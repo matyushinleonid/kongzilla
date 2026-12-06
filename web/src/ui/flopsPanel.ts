@@ -94,6 +94,8 @@ export function createFlopsPanel(): { element: HTMLElement; render: () => void }
   });
   pickNote.append(pickText, pickClear);
 
+  /** The session the rows on show were built for. */
+  let bodyAt = -1;
   const render = () => {
     panel.classList.toggle("folded", !chrome.flopsOpen);
     fold.textContent = chrome.flopsOpen ? "▾" : "▸";
@@ -129,6 +131,7 @@ export function createFlopsPanel(): { element: HTMLElement; render: () => void }
     deal.disabled = view.filteredFlops === 0;
     if (!chrome.flopsOpen) {
       body.replaceChildren();
+      bodyAt = -1;
       return;
     }
 
@@ -140,6 +143,13 @@ export function createFlopsPanel(): { element: HTMLElement; render: () => void }
         : "Tick rows to run the pass over only those flops, on any range in turn.";
       pickClear.hidden = picked.size === 0;
     }
+
+    // Built again when the session moves, and only then. A press anywhere that
+    // closes something open repaints on the way down, and a row rebuilt in
+    // that moment is not the row the button comes up on - the browser drops
+    // the click, and the tick did nothing.
+    if (bodyAt === revision()) return;
+    bodyAt = revision();
 
     const nodes: Node[] = [];
     const board = view.board;

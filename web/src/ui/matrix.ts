@@ -296,15 +296,21 @@ export function renderMatrix(frame: HTMLElement): void {
     // The colour mark only earns its space once there is more than one colour
     // to tell apart. With a single colour it says nothing the cell does not.
     if (scoped !== null) {
+      // Filled with what its hands in the category are painted, rather than
+      // with how much of it is in the range: everything in the category is in
+      // the range, so the usual fill says nothing here, and a press that
+      // repaints the whole cell is a press anybody can see land.
       const inCell = scoped.get(index);
       cell.classList.toggle("member", inCell !== undefined);
-      cell.classList.toggle("grouped", inCell !== undefined);
-      cell.style.setProperty("--groups", inCell ? stripe(paintShares(inCell)) : "transparent");
+      cell.classList.remove("grouped");
+      cell.style.setProperty("--groups", "transparent");
+      cell.style.setProperty("--scope-fill", inCell ? paintFill(paintShares(inCell)) : "none");
       cell.title = inCell
         ? scopeTitle(classLabels[index] ?? "", named, inCell, view.colour)
         : `${classLabels[index]} — no ${named} hands here`;
     } else {
       cell.classList.remove("member");
+      cell.style.removeProperty("--scope-fill");
       const colours = view.classColours[index] ?? [];
       const marked = view.coloursUsed > 1 && colours.slice(1).some((share) => share > 0);
       cell.classList.toggle("grouped", marked);
@@ -335,18 +341,38 @@ export function renderMatrix(frame: HTMLElement): void {
   }
 }
 
-/**
- * How the category's hands in one cell are painted, as shares by palette slot.
- *
- * Always drawn while a category is open, even with one colour in use: here the
- * strip is the answer to the question being worked on - which of these have I
- * painted - and with one colour that is exactly the part an unpainted cell
- * leaves bare.
- */
+/** How the category's hands in one cell are painted, as shares by palette slot. */
 function paintShares(inCell: Array<[number, string]>): number[] {
   const shares = new Array<number>(palette().length + 1).fill(0);
   for (const [, colour] of inCell) shares[colourSlot(colour)] += 1 / inCell.length;
   return shares;
+}
+
+/**
+ * A cell filled with its paint, one band per colour, left to right, and the
+ * unpainted part left as bare ground.
+ *
+ * Softened towards the ground so the name on the cell stays readable - the
+ * palette is chosen to be told apart in a thin stripe, and at full strength
+ * across a whole cell it shouts over the writing.
+ */
+function paintFill(shares: number[]): string {
+  const stops: string[] = [];
+  let at = 0;
+  for (let colour = 1; colour < shares.length; colour += 1) {
+    const share = shares[colour] ?? 0;
+    if (share <= 0) continue;
+    const to = at + share * 100;
+    stops.push(`${softened(colour)} ${at.toFixed(2)}% ${to.toFixed(2)}%`);
+    at = to;
+  }
+  if (at < 99.995) stops.push(`var(--cell-empty) ${at.toFixed(2)}% 100%`);
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+
+/** One palette slot, toned down for filling a whole cell. */
+function softened(slot: number): string {
+  return `color-mix(in srgb, var(--group-${slot}) 62%, var(--cell-empty))`;
 }
 
 /** What a press on a cell will do while a category is open. */
@@ -402,10 +428,12 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
   if (cell === null) {
     popup.hidden = true;
     popup.replaceChildren();
+    shapes.delete(popup);
     return;
   }
   popup.hidden = false;
-  popup.classList.toggle("pinned", chrome.suitCell === cell);
+  const pinned = chrome.suitCell === cell;
+  popup.classList.toggle("pinned", pinned);
 
   // The same three region colours the matrix uses, so the breakdown of a gold
   // cell is gold: a colour that changed on the way in would read as a different
@@ -432,9 +460,35 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
       : new Map(hands.map(([combo, , colour]) => [combo, colour] as [number, string]));
   popup.classList.toggle("scoped", members !== null);
 
-  const label = classLabels[cell] ?? "";
-  const pinned = chrome.suitCell === cell;
+  // Built again only when it is a different window - another cell, or pinned
+  // where it was not - and otherwise brought up to date where it stands. A
+  // press on a combination repaints, and a window rebuilt by its own press
+  // pulls the element out from under the pointer while the button is still
+  // down: Firefox then stops sending that pointer's presses to anything in it,
+  // and every click after the first two lands on nothing until the window goes.
+  const shape = `${cell}/${pinned}/${touchOnly()}/${[...byKey.keys()].join()}`;
+  if (shapes.get(popup) !== shape) {
+    shapes.set(popup, shape);
+    buildSuitPopup(popup, cell, pinned, suited, byKey);
+  }
+  for (const element of popup.querySelectorAll<HTMLElement>(".suit-cell[data-key]")) {
+    const combo = byKey.get(element.dataset.key!);
+    if (combo) updateSuitCell(element, combo, filtersOn, members);
+  }
+}
 
+/** What each open breakdown was last built for. */
+const shapes = new WeakMap<HTMLElement, string>();
+
+/** The head and the grid of a breakdown, with every combination's slot in it, unfilled. */
+function buildSuitPopup(
+  popup: HTMLElement,
+  cell: number,
+  pinned: boolean,
+  suited: boolean,
+  byKey: Map<string, unknown>,
+): void {
+  const label = classLabels[cell] ?? "";
   const head = document.createElement("div");
   head.className = "suit-popup-head";
   const name = document.createElement("span");
@@ -465,6 +519,7 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
     head.append(close);
   }
 
+  const slot = (key: string) => (byKey.has(key) ? suitCell(key) : absentSlot());
   const table = document.createElement("div");
   if (suited) {
     // One suit per combination, so one row - and the header is the bare pip.
@@ -473,9 +528,7 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
     // suit belongs to that one.
     table.className = "suit-grid one-row";
     for (const suit of SUITS) table.append(header(suit));
-    for (const suit of SUITS) {
-      table.append(suitCell(byKey.get(`${suit}${suit}`), filtersOn, members));
-    }
+    for (const suit of SUITS) table.append(slot(`${suit}${suit}`));
   } else {
     // Two cards, two axes - and which axis is which card has to be written
     // down. A bare pip down the side and a bare pip across the top leaves the
@@ -487,9 +540,7 @@ function renderSuitPopup(popup: HTMLElement, cell: number | null, filtersOn: boo
     for (const suit of SUITS) table.append(header(suit, low));
     for (const first of SUITS) {
       table.append(header(first, high));
-      for (const second of SUITS) {
-        table.append(suitCell(byKey.get(`${first}${second}`), filtersOn, members));
-      }
+      for (const second of SUITS) table.append(slot(`${first}${second}`));
     }
   }
 
@@ -518,25 +569,104 @@ function header(suit: string, rank?: string): HTMLElement {
 }
 
 /**
- * One combination of the cell, or an empty slot where the class has none.
+ * An empty slot where the class has no combination.
  *
- * An empty slot is drawn as nothing rather than as an empty cell: the gaps are
- * the shape of the hand, and a grid of sixteen boxes for a hand with six
- * combinations would invite counting the boxes.
+ * Drawn as nothing rather than as an empty cell: the gaps are the shape of the
+ * hand, and a grid of sixteen boxes for a hand with six combinations would
+ * invite counting the boxes.
  */
-function suitCell(
-  combo: ReturnType<typeof cellCombos>[number] | undefined,
-  filtersOn: boolean,
-  members: Map<number, string> | null,
-): HTMLElement {
+function absentSlot(): HTMLElement {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.className = "suit-cell absent";
+  element.disabled = true;
+  return element;
+}
+
+/** What a combination's slot is showing now, for its handlers to read at press time. */
+interface SuitSlot {
+  combo: ReturnType<typeof cellCombos>[number];
+  /** Its colour, when a category is open and holds it. */
+  member: string | undefined;
+  /** Whether a category is open at all. */
+  scoped: boolean;
+}
+
+const slots = new WeakMap<HTMLElement, SuitSlot>();
+
+/**
+ * One combination of the cell: its slot and what a press on it does.
+ *
+ * Bound once. What the slot shows is filled in by `updateSuitCell` on every
+ * render, and the handlers read that at the moment they run, so the element
+ * under the pointer stays the same element however often it is repainted.
+ */
+function suitCell(key: string): HTMLElement {
   const element = document.createElement("button");
   element.type = "button";
   element.className = "suit-cell";
-  if (!combo) {
-    element.classList.add("absent");
-    element.disabled = true;
-    return element;
-  }
+  element.dataset.key = key;
+
+  // Inside an open category a press paints this one hand, if the category
+  // holds it, and does nothing to the range either way.
+  const paintMember = () => {
+    const slot = slots.get(element);
+    const brush = scopeBrush;
+    if (!slot || brush === null || slot.member === undefined || slot.member === brush) return;
+    paintCombos([slot.combo.index], brush);
+  };
+  const paint = () => {
+    const slot = slots.get(element);
+    if (!slot) return;
+    const wanted = suitBrush ?? 0;
+    mutate((engine) => engine.setComboWeight(slot.combo.index, wanted));
+  };
+  press(element, {
+    act: (event) => {
+      // The press stops here; the release must not. A finger acts on the
+      // release, and the window is where a release puts the brush down -
+      // stopped on the way, the brush stayed loaded, and the next tap's
+      // arrival painted with it before the tap itself, which undid the one.
+      if (event.type === "pointerdown") event.stopPropagation();
+      const slot = slots.get(element);
+      if (!slot) return;
+      if (slot.scoped) {
+        if (slot.member === undefined) return;
+        const colour = state().colour;
+        scopeBrush = event.button === 2 || slot.member === colour ? "none" : colour;
+        paintMember();
+        return;
+      }
+      // The same rule the matrix uses: press a hand that is in to take it out.
+      suitBrush = slot.combo.weight > 0 ? 0 : chrome.brush;
+      paint();
+    },
+  });
+  element.addEventListener("pointerenter", () => {
+    const slot = slots.get(element);
+    if (!slot) return;
+    if (slot.scoped) paintMember();
+    else if (suitBrush !== null) paint();
+    // One combination rather than the cell: pointing at the ace of spades with
+    // the king of spades asks about that hand and no other.
+    peekAt(chrome.suitCell ?? chrome.suitPeek, slot.combo.index);
+  });
+  element.addEventListener("pointerleave", () => {
+    const slot = slots.get(element);
+    if (slot && chrome.peekCombo === slot.combo.index) peekAt(chrome.suitCell ?? chrome.suitPeek);
+  });
+  return element;
+}
+
+/** Brings one combination's slot up to date with the range, the board and the open category. */
+function updateSuitCell(
+  element: HTMLElement,
+  combo: ReturnType<typeof cellCombos>[number],
+  filtersOn: boolean,
+  members: Map<number, string> | null,
+): void {
+  const member = members?.get(combo.index);
+  slots.set(element, { combo, member, scoped: members !== null });
   element.dataset.combo = String(combo.index);
   element.dataset.name = combo.name;
   const held = combo.weight > 0;
@@ -574,11 +704,17 @@ function suitCell(
         held && combo.colour !== "none" ? `, ${combo.colour}` : ""
       }`;
 
-  // Inside an open category a press paints this one hand, if the category
-  // holds it, and does nothing to the range either way.
-  const member = members?.get(combo.index);
   element.classList.toggle("member", member !== undefined);
   element.classList.toggle("outside", members !== null && member === undefined);
+  // Filled with its paint, the way the cell it belongs to is.
+  if (member !== undefined) {
+    element.style.setProperty(
+      "--scope-fill",
+      member === "none" ? "var(--cell-empty)" : softened(colourSlot(member)),
+    );
+  } else {
+    element.style.removeProperty("--scope-fill");
+  }
   if (members !== null) {
     const colour = state().colour;
     element.title =
@@ -588,42 +724,6 @@ function suitCell(
           ? `${combo.name} — ${colour}. Click to unpaint.`
           : `${combo.name} — ${member === "none" ? "unpainted" : member}. Click to paint ${colour}.`;
   }
-  const paintMember = () => {
-    const brush = scopeBrush;
-    if (brush === null || member === undefined || member === brush) return;
-    paintCombos([combo.index], brush);
-  };
-
-  const paint = () => {
-    const wanted = suitBrush ?? 0;
-    mutate((engine) => engine.setComboWeight(combo.index, wanted));
-  };
-  press(element, {
-    act: (event) => {
-      event.stopPropagation();
-      if (members !== null) {
-        if (member === undefined) return;
-        const colour = state().colour;
-        scopeBrush = event.button === 2 || member === colour ? "none" : colour;
-        paintMember();
-        return;
-      }
-      // The same rule the matrix uses: press a hand that is in to take it out.
-      suitBrush = combo.weight > 0 ? 0 : chrome.brush;
-      paint();
-    },
-  });
-  element.addEventListener("pointerenter", () => {
-    if (members !== null) paintMember();
-    else if (suitBrush !== null) paint();
-    // One combination rather than the cell: pointing at the ace of spades with
-    // the king of spades asks about that hand and no other.
-    peekAt(chrome.suitCell ?? chrome.suitPeek, combo.index);
-  });
-  element.addEventListener("pointerleave", () => {
-    if (chrome.peekCombo === combo.index) peekAt(chrome.suitCell ?? chrome.suitPeek);
-  });
-  return element;
 }
 
 /**

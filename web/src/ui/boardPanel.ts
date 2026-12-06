@@ -105,6 +105,7 @@ export function createBoardPanel(): {
     syncBoard();
   }
 
+  let slotsShow: string | null = null;
   const render = () => {
     const view = state();
 
@@ -112,20 +113,28 @@ export function createBoardPanel(): {
     back.disabled = chrome.visible === 0;
     forward.disabled = chrome.visible >= chrome.boardCards.length;
 
-    slots.replaceChildren(
-      ...Array.from({ length: 5 }, (_, index) => {
-        const card = chrome.boardCards[index];
-        const slot = cardSlot(card);
-        if (card) {
-          slot.classList.toggle("hidden-card", index >= chrome.visible);
-          slot.title = `Remove ${card}`;
-          slot.addEventListener("click", () => remove(card));
-          if (index === 3) slot.dataset.street = "T";
-          if (index === 4) slot.dataset.street = "R";
-        }
-        return slot;
-      }),
-    );
+    // Rebuilt when the cards or how many of them are showing change, and not
+    // on every repaint: a press that closes something open repaints on the way
+    // down, and a slot replaced then is not the one the button comes up on, so
+    // the click that was to take the card off went nowhere.
+    const shown = `${chrome.boardCards.join()}/${chrome.visible}`;
+    if (shown !== slotsShow) {
+      slotsShow = shown;
+      slots.replaceChildren(
+        ...Array.from({ length: 5 }, (_, index) => {
+          const card = chrome.boardCards[index];
+          const slot = cardSlot(card);
+          if (card) {
+            slot.classList.toggle("hidden-card", index >= chrome.visible);
+            slot.title = `Remove ${card}`;
+            slot.addEventListener("click", () => remove(card));
+            if (index === 3) slot.dataset.street = "T";
+            if (index === 4) slot.dataset.street = "R";
+          }
+          return slot;
+        }),
+      );
+    }
 
     const onBoard = new Set(chrome.boardCards);
     const dead = new Set(view.dead);

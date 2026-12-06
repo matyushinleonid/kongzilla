@@ -20,7 +20,7 @@ import { chrome, repaint } from "../store";
  */
 const INSIDE = {
   suits: ".suit-popup, .matrix, .sheet-backdrop",
-  editing: ".edit-strip, .stat-row, .matrix, .suit-popup, .swatch, .sheet-backdrop",
+  editing: ".edit-strip, .stat-row, .matrix, .suit-popup, .swatch, .paint-caption, .sheet-backdrop",
 };
 
 /**

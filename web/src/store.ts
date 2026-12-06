@@ -369,7 +369,12 @@ export function colourSlot(colour: string): number {
  */
 export function markColour(element: HTMLElement, colour: string): void {
   element.dataset.colour = colour;
-  element.style.setProperty("--mark", `var(--group-${colourSlot(colour)})`);
+  element.style.setProperty("--mark", colourVar(colour));
+}
+
+/** The CSS value a paint colour is drawn in. */
+export function colourVar(colour: string): string {
+  return `var(--group-${colourSlot(colour)})`;
 }
 
 /** The statistics panel as text, restricted to one statistic when given. */

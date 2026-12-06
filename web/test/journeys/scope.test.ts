@@ -33,6 +33,7 @@ import {
   classIndex,
   headButton,
   open,
+  peek,
   pin,
   reading,
   row,
@@ -89,6 +90,8 @@ function enter(app: App, label: string): void {
 }
 
 const strip = (app: App) => app.range.querySelector<HTMLElement>(".edit-strip")!;
+const caption = (app: App) => app.range.querySelector<HTMLElement>(".paint-caption")!;
+const fill = (app: App, label: string) => cell(app, label).style.getPropertyValue("--scope-fill");
 const grid = (app: App) => app.range.querySelector<HTMLElement>(".matrix")!;
 const scoped = (app: App) => grid(app).classList.contains("scoped");
 const member = (app: App, label: string) => cell(app, label).classList.contains("member");
@@ -129,17 +132,24 @@ describe("a category open over the matrix", () => {
     // Each member says what a press on it will do.
     expect(cell(app, "AQs").title).toBe("AQs — 1 flushdraw combo, 0 blue. Click to paint blue.");
     expect(cell(app, "AQo").title).toBe("AQo — no flushdraw hands here");
-    // The colour strip is drawn even with one colour in use: it is the answer
-    // to the question being worked on.
-    expect(cell(app, "AQs").classList.contains("grouped")).toBe(true);
-    expect(cell(app, "AQs").style.getPropertyValue("--groups")).toBe("transparent");
+    // Filled with how its hands are painted rather than with how much of it is
+    // in the range: nothing is painted yet, so every member is bare ground.
+    for (const label of ["AQs", "QJs", "JTs"]) {
+      expect(fill(app, label), label).toBe(
+        "linear-gradient(to right, var(--cell-empty) 0.00% 100%)",
+      );
+      expect(cell(app, label).classList.contains("grouped"), label).toBe(false);
+    }
+    expect(fill(app, "AQo")).toBe("none");
 
-    strip(app).querySelector<HTMLButtonElement>(".suit-close")!.click();
+    caption(app).querySelector<HTMLButtonElement>(".paint-close")!.click();
     app.render();
     expect(strip(app).hidden).toBe(true);
     expect(scoped(app)).toBe(false);
     expect(app.range.querySelectorAll(".cell.member")).toHaveLength(0);
     expect(cell(app, "AQs").title).toBe("AQs — 4 combos");
+    expect(fill(app, "AQs")).toBe("");
+    expect(caption(app).hidden).toBe(true);
   });
 
   test("a press paints the cell's hands in the category, in one change, and a second takes them off", async () => {
@@ -160,7 +170,10 @@ describe("a category open over the matrix", () => {
     }
     expect([...state().classWeights]).toEqual(before.weights);
     expect(cell(app, "AQs").title).toBe("AQs — 1 flushdraw combo, all blue. Click to unpaint.");
-    expect(cell(app, "AQs").style.getPropertyValue("--groups")).toContain("var(--group-1)");
+    // The whole cell is the hand it holds, so the whole cell turns blue.
+    expect(fill(app, "AQs")).toBe(
+      "linear-gradient(to right, color-mix(in srgb, var(--group-1) 62%, var(--cell-empty)) 0.00% 100.00%)",
+    );
     // The chip is the same hand, so it says the same thing.
     const chip = strip(app).querySelector<HTMLElement>(
       `.combo-chip[data-combo="${scope()!.find(([, name]) => name === "AhQh")![0]}"]`,
@@ -258,7 +271,13 @@ describe("a category open over the matrix", () => {
     green.click();
     app.render();
     expect(chrome.editing).not.toBeNull();
-    expect(strip(app).querySelector(".field-label")!.textContent).toMatch(/painting green$/);
+    expect(caption(app).querySelector(".paint-what")!.textContent).toBe(
+      "Painting flushdraw in green",
+    );
+    // The frame round the matrix and the open row are both in the colour a
+    // press will lay down.
+    expect(app.range.style.getPropertyValue("--brush")).toBe("var(--group-2)");
+    expect(app.stats.style.getPropertyValue("--brush")).toBe("var(--group-2)");
 
     pressCell(app, "AQs");
     expect(colours(["AhQh"])).toEqual(["green"]);
@@ -293,6 +312,135 @@ describe("a category open over the matrix", () => {
   });
 });
 
+describe("the frame round an open category", () => {
+  /** Every control in the range panel switched off, by its class. */
+  const locked = (app: App) =>
+    Array.from(app.range.querySelectorAll<HTMLElement>("[inert]")).map((element) => {
+      expect(element.classList.contains("locked"), element.className).toBe(true);
+      return element.className.replace(/\s*locked\s*/, " ").trim();
+    });
+
+  test("says over the heading what is being painted, in what, and that the range stays", async () => {
+    const app = await spot();
+    expect(caption(app).hidden).toBe(true);
+    expect(app.range.classList.contains("scoped")).toBe(false);
+
+    openRow(app, row(app, "flushdraw"));
+    expect(app.range.classList.contains("scoped")).toBe(true);
+    expect(caption(app).hidden).toBe(false);
+    expect(caption(app).querySelector(".paint-what")!.textContent).toBe(
+      "Painting flushdraw in blue",
+    );
+    expect(caption(app).querySelector(".paint-safe")!.textContent).toBe("range unchanged");
+    // Laid over the heading, inside it, so nothing under it moves.
+    expect(caption(app).parentElement!.classList.contains("panel-head")).toBe(true);
+    // One frame round the heading, the matrix and the strip.
+    const frame = app.range.querySelector<HTMLElement>(".paint-frame")!;
+    for (const part of [".panel-head", ".matrix", ".edit-strip"]) {
+      expect(frame.querySelector(part), part).not.toBeNull();
+    }
+    expect(strip(app).querySelector(".field-label")!.textContent).toBe("3 combos, strongest first");
+
+    // The next colour on the palette, from the keyboard: the caption and the
+    // frame follow it, and the category stays open.
+    app.press(" ");
+    expect(chrome.editing).not.toBeNull();
+    expect(caption(app).querySelector(".paint-what")!.textContent).toBe(
+      "Painting flushdraw in green",
+    );
+    expect(app.range.style.getPropertyValue("--brush")).toBe("var(--group-2)");
+  });
+
+  test("switches off what would change the range, and switches it back on after", async () => {
+    const app = await spot();
+    expect(locked(app)).toEqual([]);
+
+    openRow(app, row(app, "flushdraw"));
+    expect(locked(app).sort()).toEqual(
+      [
+        "select",
+        "weight-column",
+        "sliders",
+        "row quick-row",
+        "row quick-row value-row",
+        "libraries",
+        "notation",
+      ].sort(),
+    );
+    // The count of what is in the range stays lit: it not changing while the
+    // matrix is painted is the proof of what the caption says.
+    expect(app.range.querySelector(".summary")!.hasAttribute("inert")).toBe(false);
+    for (const part of [".matrix", ".edit-strip", ".paint-caption"]) {
+      expect(app.range.querySelector(part)!.closest("[inert]"), part).toBeNull();
+    }
+
+    app.press("Escape");
+    expect(locked(app)).toEqual([]);
+    expect(app.range.querySelectorAll(".locked")).toHaveLength(0);
+  });
+
+  test("a press on a faded control closes the category and does nothing else", async () => {
+    const app = await spot();
+    openRow(app, row(app, "flushdraw"));
+    const saved = snapshot();
+    // A faded control lets the pointer through, so the press lands on the
+    // panel behind it - which is not part of the painter.
+    const clear = Array.from(app.range.querySelectorAll<HTMLElement>(".btn.quick")).find(
+      (button) => button.textContent === "Clear",
+    )!;
+    expect(clear.closest("[inert]")).not.toBeNull();
+    app.range.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
+    app.render();
+    expect(chrome.editing).toBeNull();
+    expect(snapshot()).toBe(saved);
+    expect(clear.closest("[inert]")).toBeNull();
+  });
+
+  test("a press on the caption keeps it open, and its cross closes it", async () => {
+    const app = await spot();
+    openRow(app, row(app, "flushdraw"));
+    caption(app)
+      .querySelector(".paint-what")!
+      .dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
+    app.render();
+    expect(chrome.editing).not.toBeNull();
+
+    caption(app).querySelector<HTMLButtonElement>(".paint-close")!.click();
+    app.render();
+    expect(chrome.editing).toBeNull();
+    expect(caption(app).hidden).toBe(true);
+    expect(app.range.classList.contains("scoped")).toBe(false);
+  });
+
+  test("fills a cell with the share of its hands in each colour, the rest left bare", async () => {
+    const app = await spot();
+    // A third heart makes every one-heart hand a flushdraw - six of the twelve
+    // AQo - so a cell can be partly painted.
+    card(app.board, "4h");
+    app.render();
+    openRow(app, row(app, "flushdraw"));
+    expect(scope()!.filter(([combo]) => comboClass(combo) === classIndex("AQo"))).toHaveLength(6);
+    const blue = "color-mix(in srgb, var(--group-1) 62%, var(--cell-empty))";
+    const green = "color-mix(in srgb, var(--group-2) 62%, var(--cell-empty))";
+
+    pressCell(app, "AQo");
+    expect(fill(app, "AQo")).toBe(`linear-gradient(to right, ${blue} 0.00% 100.00%)`);
+
+    // One of the six repainted through the breakdown: a sixth of the cell
+    // green, after the blue.
+    app.press(" ");
+    suitClick(pin(app, "AQo"), "AhQs");
+    expect(fill(app, "AQo")).toBe(
+      `linear-gradient(to right, ${blue} 0.00% 83.33%, ${green} 83.33% 100.00%)`,
+    );
+    // And one taken off altogether: that sixth is bare ground.
+    suitClick(app.range.querySelector<HTMLElement>(".suit-popup")!, "AhQs");
+    expect(fill(app, "AQo")).toBe(
+      `linear-gradient(to right, ${blue} 0.00% 83.33%, var(--cell-empty) 83.33% 100%)`,
+    );
+  });
+});
+
 describe("the suit breakdown inside an open category", () => {
   test("paints one hand at a time, and only the category's", async () => {
     const app = await spot();
@@ -305,6 +453,8 @@ describe("the suit breakdown inside an open category", () => {
     expect(element("AhQh").classList.contains("member")).toBe(true);
     expect(element("AsQs").classList.contains("outside")).toBe(true);
     expect(element("AhQh").title).toBe("AhQh — unpainted. Click to paint blue.");
+    // Filled the way its cell is: bare while unpainted.
+    expect(element("AhQh").style.getPropertyValue("--scope-fill")).toBe("var(--cell-empty)");
 
     const saved = snapshot();
     suitClick(app.range.querySelector<HTMLElement>(".suit-popup")!, "AsQs");
@@ -315,6 +465,9 @@ describe("the suit breakdown inside an open category", () => {
     expect(colours(["AhQh"])).toEqual(["blue"]);
     expect(element("AhQh").title).toBe("AhQh — blue. Click to unpaint.");
     expect(element("AhQh").dataset.colour).toBe("blue");
+    expect(element("AhQh").style.getPropertyValue("--scope-fill")).toBe(
+      "color-mix(in srgb, var(--group-1) 62%, var(--cell-empty))",
+    );
     // The range is still all four of them.
     expect(state().classWeights[classIndex("AQs")]).toBe(1);
 
@@ -333,6 +486,68 @@ describe("the suit breakdown inside an open category", () => {
     expect(state().classWeights[classIndex("AQs")]).toBeLessThan(1);
   });
 });
+
+describe("the suit breakdown under a pressed pointer", () => {
+  /** Each combination's element in the open breakdown, by name. */
+  const elements = (app: App) =>
+    new Map(
+      Array.from(app.range.querySelectorAll<HTMLElement>(".suit-popup .suit-cell[data-name]")).map(
+        (element) => [element.dataset.name!, element],
+      ),
+    );
+
+  // A breakdown rebuilt by its own press pulls the element out from under a
+  // pointer that is still down. Chrome shrugs; Firefox stops sending that
+  // pointer's presses to anything in the window, so from the third click on a
+  // combination did nothing until the window was closed.
+  test("keeps every combination the same element through presses, repaints and hovers", async () => {
+    const app = await spot();
+    for (const category of [false, true]) {
+      if (category) openRow(app, row(app, "flushdraw"));
+      const hand = category ? "AhQh" : "AsQs";
+      const popup = pin(app, "AQs");
+      const before = elements(app);
+      expect(before.size).toBe(4);
+      const was = category ? colours([hand]) : [state().classWeights[classIndex("AQs")]];
+
+      suitClick(popup, hand);
+      const now = category ? colours([hand]) : [state().classWeights[classIndex("AQs")]];
+      expect(now, "the press did something").not.toEqual(was);
+      suitClick(popup, hand);
+      before.get("AcQc")!.dispatchEvent(new window.Event("pointerenter"));
+      app.render();
+      suitClick(popup, "AcQc");
+
+      const after = elements(app);
+      for (const [name, element] of before) expect(after.get(name), name).toBe(element);
+      expect(app.range.querySelector(".suit-popup")).toBe(popup);
+      app.press("Escape");
+      if (category) app.press("Escape");
+    }
+  });
+
+  test("is built again for another cell, and when it is pinned or let go", async () => {
+    const app = await spot();
+    const hovered = elements_of(app, "AQs", false);
+    const pinned = elements_of(app, "AQs", true);
+    expect(pinned.get("AsQs")).not.toBe(hovered.get("AsQs"));
+    expect(app.range.querySelector(".suit-popup .suit-close")).not.toBeNull();
+    const other = elements_of(app, "KQs", true);
+    expect(other.has("KsQs")).toBe(true);
+    expect(other.has("AsQs")).toBe(false);
+  });
+});
+
+/** The breakdown of one cell, hovered or pinned, as elements by name. */
+function elements_of(app: App, label: string, pinned: boolean): Map<string, HTMLElement> {
+  const popup = pinned ? pin(app, label) : peek(app, label);
+  return new Map(
+    Array.from(popup.querySelectorAll<HTMLElement>(".suit-cell[data-name]")).map((element) => [
+      element.dataset.name!,
+      element,
+    ]),
+  );
+}
 
 describe("the three regions of the matrix, as buttons", () => {
   test("paint the pairs, the suited or the offsuit hands of the category", async () => {
@@ -478,6 +693,11 @@ describe("an open category, and everything else", () => {
     app.render();
     expect(scope()).toBeNull();
     expect(scoped(app)).toBe(false);
+    // No strip with nothing in it, no frame and no caption - and nothing locked,
+    // because there is no painting going on for it to protect.
+    expect(strip(app).hidden).toBe(true);
+    expect(caption(app).hidden).toBe(true);
+    expect(app.range.querySelectorAll("[inert]")).toHaveLength(0);
   });
 
   test("what the matrix paints goes into the link, and comes back out of it", async () => {

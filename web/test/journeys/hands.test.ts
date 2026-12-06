@@ -600,7 +600,10 @@ describe("the hands behind a row, one at a time", () => {
     expect(strip.hidden).toBe(false);
     const rung = chips(app);
     expect(rung.length).toBeGreaterThan(1);
-    expect(strip.querySelector(".field-label")!.textContent).toMatch(/^top pair — \d+ combos/);
+    expect(strip.querySelector(".field-label")!.textContent).toMatch(
+      /^\d+ combos, strongest first$/,
+    );
+    expect(app.range.querySelector(".paint-what")!.textContent).toBe("Painting top pair in blue");
 
     // In the order that makes a list of a hundred readable: what each hand is
     // worth against the other range, best first.
@@ -616,7 +619,7 @@ describe("the hands behind a row, one at a time", () => {
     // is not a rung, so the row was passing a statistic nobody has.
     shiftPress(app, bandRow(app, "good"));
     expect(strip.hidden).toBe(false);
-    expect(strip.querySelector(".field-label")!.textContent).toMatch(/^good hands — \d+ combos/);
+    expect(app.range.querySelector(".paint-what")!.textContent).toBe("Painting good hands in blue");
     const good = chips(app);
     expect(good.length).toBeGreaterThan(1);
     expect(good).not.toEqual(rung);

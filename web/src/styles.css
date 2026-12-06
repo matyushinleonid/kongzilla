@@ -2030,7 +2030,8 @@ body {
 }
 
 .stat-row.editing {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--brush, var(--accent));
+  outline-offset: -1px;
   border-radius: 3px;
 }
 
@@ -2442,23 +2443,111 @@ body.resizing {
 /*
  * A category open for painting.
  *
- * The matrix paints inside it, so the hands it does not hold step back - still
- * there, still readable, plainly not what a press is about - and the strip
- * along each remaining cell's foot is always drawn, a little taller, because
- * how much of the category is painted is the question being worked on.
+ * The heading, the matrix and the strip under it become one framed thing, in
+ * the colour a press will lay down, with a caption over the heading saying so.
+ * Everything that would change the range steps back and stops answering, so
+ * the one thing in the panel that is lit is the thing being painted with.
+ *
+ * Outlines and an overlay rather than borders and a line of their own: going
+ * in and out of this must not move the matrix by a pixel, or the cell under
+ * the pointer is a different cell by the time the press lands.
  */
+.paint-frame {
+  border-radius: 5px;
+}
+
+.panel-range.scoped .paint-frame {
+  outline: 2px solid var(--brush, var(--accent));
+  outline-offset: 2px;
+}
+
+.panel-range .panel-head {
+  position: relative;
+}
+
+.paint-caption {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 1px;
+  background: var(--panel);
+  white-space: nowrap;
+}
+
+.paint-caption[hidden] {
+  display: none;
+}
+
+.paint-swatch {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--brush, var(--accent));
+}
+
+.paint-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.paint-safe {
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10px;
+  color: var(--ink-soft);
+  background: var(--panel-sunken);
+  border: 1px solid var(--line);
+}
+
+.paint-close {
+  flex: none;
+  padding: 1px 6px;
+}
+
+.panel-range.scoped .locked {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* The strip is the frame's lower part: one rule across, in the frame's colour,
+   rather than a box of its own inside it. Still sunken, so a row of chips cut
+   off at the bottom reads as more to scroll to rather than as a mistake. */
+.panel-range.scoped .edit-strip {
+  border: 0;
+  border-top: 1px solid var(--brush, var(--accent));
+  border-radius: 0 0 3px 3px;
+  margin-bottom: 0;
+}
+
 .matrix.scoped .cell:not(.member) {
   opacity: 0.3;
   cursor: default;
 }
 
+/* Filled with its paint, and none of the range's own fills: in here every
+   hand is in the range, so the weight and the filter say nothing. */
 .matrix.scoped .cell.member {
+  background: var(--scope-fill);
+  border-color: var(--cell-edge-on);
+  color: var(--cell-ink-on);
   cursor: cell;
 }
 
-.matrix.scoped .cell.grouped::after {
-  height: 5px;
-  box-shadow: inset 0 1px 0 var(--cell-edge-on);
+.suit-popup.scoped .suit-cell.member {
+  background: var(--scope-fill);
+  border-color: var(--cell-edge-on);
+}
+
+.suit-popup.scoped .suit-cell.grouped::after {
+  display: none;
 }
 
 .suit-popup.scoped .suit-cell.outside {
