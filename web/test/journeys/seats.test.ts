@@ -1090,3 +1090,67 @@ describe("the numbers on screen agree with each other", () => {
     expect(app.stats.querySelector(".effective")!.textContent).toMatch(/pass the filters: 0/);
   });
 });
+
+describe("a hand against a hand", () => {
+  const drop = (app: App, at: number) =>
+    seats2(app)[at].querySelector<HTMLButtonElement>(".seat-drop")!;
+
+  test("the two lettered ranges can be sent away and two dealt hands left in the pot", async () => {
+    const app = await open();
+    const deal = () => app.strip.querySelector<HTMLButtonElement>(".deal-hand")!;
+
+    deal().click();
+    app.render();
+    card(app.strip, "Ts");
+    card(app.strip, "Td");
+    app.render();
+    deal().click();
+    app.render();
+    card(app.strip, "Ac");
+    card(app.strip, "Kh");
+    app.render();
+    expect(state().players.map((player) => player.hand)).toEqual([null, null, "TdTs", "AcKh"]);
+
+    // The cross on a lettered tile works like any other: the pair the app
+    // starts with is two seats, not two fixtures, and a reader who has dealt
+    // the hands they came to compare wants the empty ranges gone.
+    expect(drop(app, 0).hidden).toBe(false);
+    drop(app, 1).click();
+    app.render();
+    drop(app, 0).click();
+    app.render();
+    expect(state().players.map((player) => player.hand)).toEqual(["TdTs", "AcKh"]);
+    // Two seats is the floor, so now the crosses go rather than refusing.
+    expect(drop(app, 0).hidden).toBe(true);
+    expect(drop(app, 1).hidden).toBe(true);
+
+    // Both hands are still out of the deck, and the pot is the two of them.
+    expect([...state().dealt].sort()).toEqual(["Ac", "Kh", "Td", "Ts"]);
+    expect(state().equitySeats).toEqual([0, 1]);
+    expect(app.strip.querySelector(".equity-who")!.textContent).toBe("T♦T♠ vs A♣K♥");
+
+    // Tens against ace-king offsuit: the number every solver and every chart
+    // agrees on is a shade over 57%, and the panel says so.
+    const equity = state().equity!;
+    expect(equity.players[0].equity).toBeCloseTo(0.573, 2);
+    expect(equity.players[1].equity).toBeCloseTo(0.427, 2);
+
+    // Nothing to paint on either seat - a hand is two cards - so the matrix
+    // says that rather than offering a grid that does nothing.
+    expect(state().editable).toBe(false);
+    expect(app.range.classList.contains("dealt-hand")).toBe(true);
+
+    // And the board still runs under them, which is what the pot was for.
+    card(app.board, "Th");
+    card(app.board, "7d");
+    card(app.board, "2c");
+    app.render();
+    expect(state().equity!.players[0].equity).toBeGreaterThan(0.9);
+
+    // A range can come back, and it comes back as A: the letters are a count
+    // of the ranges on the table, not a memory of the ones that were.
+    app.strip.querySelector<HTMLButtonElement>(".seat-add")!.click();
+    app.render();
+    expect(state().players.map((player) => player.name)).toEqual(["TdTs", "AcKh", "Range A"]);
+  });
+});
