@@ -99,6 +99,14 @@ export interface Chrome {
   dealing: string[] | null;
   /** Which tab the output panel is showing. */
   output: "groups" | "overlap" | "eq-matrix" | "eq-graph" | "hotness";
+  /**
+   * The equity the equity matrix holds hands to, in percent. Nought holds
+   * nobody to anything, which is how it starts.
+   *
+   * A way of looking at the range rather than a change to it, so it lives here
+   * and out of the link, and nothing that paints or filters ever reads it.
+   */
+  eqThreshold: number;
   /** Whether the overlap matrix shows made hands against draws, or everything. */
   overlapAxes: "made-draws" | "all";
   /** The share of the range the filter slider is asking to continue with. */
@@ -166,6 +174,7 @@ const FRESH: Chrome = {
   suitPeek: null,
   dealing: null,
   output: "groups",
+  eqThreshold: 0,
   overlapAxes: "made-draws",
   continueShare: 0.5,
   cut: null,
@@ -360,7 +369,12 @@ export function colourSlot(colour: string): number {
  */
 export function markColour(element: HTMLElement, colour: string): void {
   element.dataset.colour = colour;
-  element.style.setProperty("--mark", `var(--group-${colourSlot(colour)})`);
+  element.style.setProperty("--mark", colourVar(colour));
+}
+
+/** The CSS value a paint colour is drawn in. */
+export function colourVar(colour: string): string {
+  return `var(--group-${colourSlot(colour)})`;
 }
 
 /** The statistics panel as text, restricted to one statistic when given. */
@@ -376,6 +390,48 @@ export function statisticsCombos(within?: number): string {
 /** Everything one matrix cell holds, combination by combination. */
 export function cellCombos(cell: number): CellCombo[] {
   return JSON.parse(engine.cellCombos(cell, chrome.hovered ?? undefined));
+}
+
+/** Paints several hands as one change: one press, one entry in the link. */
+export function paintCombos(combos: number[], colour: string): void {
+  if (combos.length === 0) return;
+  mutate((engine) => engine.paintCombos(Uint16Array.from(combos), colour));
+}
+
+/**
+ * The hands of the category open for painting, with their colours, or `null`
+ * when none is open.
+ *
+ * Read by the strip under the matrix and by the matrix itself, which paints
+ * inside it while it is open - so it is worked out once per change rather than
+ * once per reader. A dealt hand has nothing to paint, so it opens nothing.
+ */
+export function scope(): Array<[number, string, string]> | null {
+  const asked = `${changes}/${chrome.editing}/${chrome.editingBand}/${chrome.preflopRunning}`;
+  if (asked !== scopeFor) {
+    scopeFor = asked;
+    scopeHands =
+      !view.editable || (chrome.editing === null && chrome.editingBand === null)
+        ? null
+        : chrome.editing !== null
+          ? statCombos(chrome.editing)
+          : bandCombos(chrome.editingBand!);
+  }
+  return scopeHands;
+}
+
+let scopeFor = "";
+let scopeHands: Array<[number, string, string]> | null = null;
+
+/** What the open category is called, for the strip and the cells' tooltips. */
+export function scopeName(): string {
+  if (chrome.editing !== null) {
+    return statDefs.find((candidate) => candidate.index === chrome.editing)?.label ?? "";
+  }
+  if (chrome.editingBand !== null) {
+    return equityBuckets().find((bucket) => bucket.key === chrome.editingBand)?.label ?? "";
+  }
+  return "";
 }
 
 /** The hands carrying one statistic, with their colours. */
@@ -749,6 +805,19 @@ export function clearFlopFilter(): void {
 /** The session as JSON, for saving. */
 export function snapshot(): string {
   return engine.snapshot();
+}
+
+/**
+ * Starts over, as a visit with nothing in it would: two empty seats, no board,
+ * no dead cards, the default painting, and the chrome as it comes.
+ *
+ * Not the theme or the column widths, which are the reader's rather than the
+ * session's - the same line `resetChrome` draws.
+ */
+export function startOver(): void {
+  resetChrome();
+  chrome.libraryStack = library.stacks[0]?.[0] ?? "";
+  mutate((engine) => engine.reset());
 }
 
 /** Loads a session from JSON. */

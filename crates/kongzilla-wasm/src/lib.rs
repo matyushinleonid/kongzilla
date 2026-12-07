@@ -573,6 +573,20 @@ impl Engine {
         }
     }
 
+    /// Paints several hands as one change.
+    #[wasm_bindgen(js_name = paintCombos)]
+    pub fn paint_combos(&mut self, combos: &[u16], colour: &str) {
+        if let Some(colour) = colour_from_key(colour) {
+            let combos: Vec<Combo> = combos.iter().map(|&at| Combo::from_index(at)).collect();
+            self.session.paint_combos(&combos, colour);
+        }
+    }
+
+    /// Starts over: two empty seats, no board, no dead cards, the default painting.
+    pub fn reset(&mut self) {
+        self.session = Session::new();
+    }
+
     /// The colour of one hand.
     #[wasm_bindgen(js_name = comboColour)]
     pub fn combo_colour(&self, combo: u16) -> String {

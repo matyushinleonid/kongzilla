@@ -1,22 +1,22 @@
 /** The starting-hand panel: the matrix, the sliders, the quick buttons, the text. */
 
 import {
-  bandCombos,
   chrome,
-  equityBuckets,
+  colourVar,
   library,
   markColour,
   mutate,
+  paintCombos,
   presets,
   rankings,
   repaint,
+  scope,
+  scopeName,
   sliderStops,
   state,
-  statCombos,
-  statDefs,
 } from "../store";
 import { track } from "../analytics";
-import { SUIT_GLYPH } from "./cards";
+import { SUIT_GLYPH, classRegion, comboClass } from "./cards";
 import { createMatrix, renderMatrix } from "./matrix";
 import type { LibraryEntry } from "../types";
 
@@ -158,7 +158,39 @@ export function createRangePanel(): { element: HTMLElement; render: () => void }
   const title = document.createElement("h2");
   title.className = "panel-title";
   title.textContent = "Starting hand";
-  head.append(rankingSelect, title);
+  /*
+   * What the panel is doing while a category is open, said over its heading.
+   *
+   * Laid over the heading rather than in a line of its own, so opening a
+   * category moves nothing: the matrix stays exactly where the pointer left
+   * it. The heading's own controls choose how the range is ordered, which is
+   * nothing to do with painting, so covering them costs nothing either.
+   */
+  const caption = document.createElement("div");
+  caption.className = "paint-caption";
+  caption.hidden = true;
+  const captionSwatch = document.createElement("span");
+  captionSwatch.className = "paint-swatch";
+  const captionText = document.createElement("span");
+  captionText.className = "paint-what";
+  const captionSafe = document.createElement("span");
+  captionSafe.className = "paint-safe";
+  captionSafe.textContent = "range unchanged";
+  captionSafe.title =
+    "Presses on the matrix colour this category's hands; what is in the range stays as it is. " +
+    "The controls that would change it are switched off until this is closed.";
+  const captionClose = document.createElement("button");
+  captionClose.type = "button";
+  captionClose.className = "btn paint-close";
+  captionClose.textContent = "✕";
+  captionClose.title = "Done painting (Esc)";
+  captionClose.addEventListener("click", () => {
+    chrome.editing = null;
+    chrome.editingBand = null;
+    repaint();
+  });
+  caption.append(captionSwatch, captionText, captionSafe, captionClose);
+  head.append(rankingSelect, title, caption);
 
   // The weight control: a vertical slider beside the matrix, at full weight by
   // default, with the presets Flopzilla keeps as numbered buttons.
@@ -519,7 +551,16 @@ export function createRangePanel(): { element: HTMLElement; render: () => void }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) notation.blur();
   });
 
-  panel.append(head, matrixRow, editStrip, summary, sliders, quick, values, libraries, notation);
+  // The heading, the matrix and the strip under it are one thing while a
+  // category is open - a painter, framed in the colour it paints with - and
+  // three unrelated things the rest of the time.
+  const paintFrame = document.createElement("div");
+  paintFrame.className = "paint-frame";
+  paintFrame.append(head, matrixRow, editStrip);
+  panel.append(paintFrame, summary, sliders, quick, values, libraries, notation);
+
+  /** Everything here that changes what is in the range rather than how it is painted. */
+  const rangeControls = [rankingSelect, weightColumn, sliders, quick, values, libraries, notation];
 
   // Loading a chart remembers which one, so the chip can stay lit - and
   // remembers what it put in the range, so the light goes out the moment the
@@ -752,6 +793,28 @@ export function createRangePanel(): { element: HTMLElement; render: () => void }
     summary.textContent = `${held} ${held === "1" ? "combo" : "combos"} in range · ${player.percent.toFixed(2)}%`;
     renderEditStrip(editStrip);
 
+    // Painting inside a category: the frame and its caption go up, and the
+    // controls that would change the range are faded and switched off - so a
+    // press on one of them closes the category rather than quietly changing
+    // the range while the panel says it will not. The line of counts above
+    // them stays lit, and staying the same while the matrix is painted is the
+    // proof of it.
+    const scoped = scope() !== null;
+    const colour = state().colour;
+    panel.classList.toggle("scoped", scoped);
+    panel.style.setProperty("--brush", colourVar(colour));
+    caption.hidden = !scoped;
+    for (const control of rangeControls) {
+      control.classList.toggle("locked", scoped);
+      control.toggleAttribute("inert", scoped);
+    }
+    if (scoped) {
+      const named = document.createElement("b");
+      named.textContent = scopeName();
+      captionText.replaceChildren("Painting ", named, ` in ${colour}`);
+      caption.title = `Painting ${scopeName()} in ${colour}. Esc or ✕ when done.`;
+    }
+
     renderMatrix(matrix);
   };
 
@@ -764,38 +827,66 @@ export function createRangePanel(): { element: HTMLElement; render: () => void }
  * This is what a gear means: the category no longer speaks for all of its hands,
  * because the nut flushdraw and the four-high one went different ways.
  */
+/** What each strip was last built from. */
+const stripDrawn = new WeakMap<
+  HTMLElement,
+  { hands: Array<[number, string, string]>; colour: string }
+>();
+
 function renderEditStrip(strip: HTMLElement): void {
-  const index = chrome.editing;
-  const band = chrome.editingBand;
-  if (index === null && band === null) {
+  // A rung of the ladder or a band of equity: two ways of naming a part of the
+  // range, and the same row of hands underneath either. A dealt hand has no
+  // hands to paint, and the strip is not shown for one.
+  const hands = scope();
+  if (hands === null) {
     strip.hidden = true;
     strip.replaceChildren();
+    stripDrawn.delete(strip);
     return;
   }
-  // A rung of the ladder or a band of equity: two ways of naming a part of the
-  // range, and the same row of hands underneath either.
-  const def = index === null ? null : statDefs.find((candidate) => candidate.index === index);
-  const named =
-    index !== null
-      ? (def?.label ?? "")
-      : (equityBuckets().find((bucket) => bucket.key === band)?.label ?? "");
-  const hands = index !== null ? statCombos(index) : bandCombos(band!);
+  // Built again when the hands or the colour being painted with change, and
+  // not on every repaint: a press on a chip that closes a pinned breakdown
+  // repaints on the way down, and a chip replaced then is not the one the
+  // button comes up on - the browser drops the click.
+  const colour = state().colour;
+  const drawn = stripDrawn.get(strip);
+  if (drawn?.hands === hands && drawn.colour === colour) return;
+  stripDrawn.set(strip, { hands, colour });
   strip.hidden = false;
 
+  // What the category is and what it is painted with is the caption's to say,
+  // over the matrix; this only has to say what the chips are.
   const label = document.createElement("span");
   label.className = "field-label";
-  const colour = state().colour;
-  label.textContent = `${named} — ${hands.length} combos, strongest first, painting ${colour}`;
+  label.textContent = `${hands.length} combos, strongest first`;
+  label.title = "While this is open, the matrix paints these hands too: a cell, or one suit of it.";
 
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "btn suit-close";
-  close.textContent = "✕";
-  close.title = "Close (shift-click the row again)";
-  close.addEventListener("click", () => {
-    chrome.editing = null;
-    chrome.editingBand = null;
-    repaint();
+  // The three regions of the matrix, as buttons: "the suited ones" is how a
+  // reader says it, and finding them among the chips one by one is not.
+  const regions = REGIONS.map(([region, word]) => {
+    const inRegion = hands.filter(([combo]) => classRegion(comboClass(combo)) === region);
+    const all = inRegion.length > 0 && inRegion.every(([, , painted]) => painted === colour);
+    const brush = all ? "none" : colour;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn region-chip";
+    button.dataset.region = region;
+    button.textContent = `${word} ${inRegion.length}`;
+    button.disabled = inRegion.length === 0;
+    button.classList.toggle("active", all);
+    button.title =
+      inRegion.length === 0
+        ? `No ${word.toLowerCase()} hands here`
+        : all
+          ? `Unpaint the ${word.toLowerCase()} ones`
+          : `Paint the ${word.toLowerCase()} ones ${colour}`;
+    button.addEventListener("click", () =>
+      paintCombos(
+        inRegion.filter(([, , painted]) => painted !== brush).map(([combo]) => combo),
+        brush,
+      ),
+    );
+    return button;
   });
 
   const buttons = hands.map(([combo, name, painted]) => {
@@ -812,8 +903,14 @@ function renderEditStrip(strip: HTMLElement): void {
     return button;
   });
 
-  strip.replaceChildren(label, ...buttons, close);
+  strip.replaceChildren(label, ...regions, ...buttons);
 }
+
+const REGIONS: Array<[ReturnType<typeof classRegion>, string]> = [
+  ["pair", "Pairs"],
+  ["suited", "Suited"],
+  ["offsuit", "Offsuit"],
+];
 
 function handle(className: string, label: string): HTMLInputElement {
   const input = document.createElement("input");

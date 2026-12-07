@@ -143,7 +143,39 @@ export function createWorkspace(columns: Column[]): { element: HTMLElement; rend
    * always settled by the second: what is being chased is a rewrap, and there
    * are only so many rows of chips.
    */
+  /*
+   * Held while a mouse button is down in the starting-hands panel.
+   *
+   * A press there paints, and the first change to a chart as loaded takes the
+   * chart's own row of switches away from under the matrix - room the fit then
+   * hands straight to the matrix. Done between the button going down and
+   * coming up, that grows every cell under a pointer that has not moved: the
+   * cell it comes up on is not the one it went down on, a brush that is down
+   * paints the cell it slid onto as well, and the click is lost. So the matrix
+   * keeps its size until the press is over, and fits again the frame after.
+   * A finger acts on its release, so it has nothing to wait for.
+   */
+  let pressing = false;
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType === "touch") return;
+      pressing = event.target instanceof Element && event.target.closest(".panel-range") !== null;
+    },
+    true,
+  );
+  const released = () => {
+    if (!pressing) return;
+    pressing = false;
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => render());
+    else render();
+  };
+  window.addEventListener("pointerup", released, true);
+  window.addEventListener("pointercancel", released, true);
+  window.addEventListener("blur", released);
+
   const fitHeight = () => {
+    if (pressing) return;
     for (let pass = 0; pass < 3; pass += 1) {
       ceiling = fitMatrix(workspace);
       const width = `${Math.min(chrome.columns.range, ceiling)}px`;

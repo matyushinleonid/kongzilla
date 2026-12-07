@@ -174,5 +174,68 @@ await drive("Staying quick", async ({ browser, report, url }) => {
     console.log(`  the range picture: ${picture.width}x${picture.height}, ${picture.size} bytes`);
   }
 
+  // A category open over the matrix keeps the matrix where it was - the frame
+  // and its caption are drawn over what is there, not added to it - and turns
+  // off what would change the range. Both are about the real pointer, which
+  // jsdom does not have: a press on a faded control has to land on the panel
+  // behind it and close the category, not reach the control and empty the range.
+  const where = () =>
+    page.evaluate(() => {
+      const box = document.querySelector(".panel-range .matrix").getBoundingClientRect();
+      return `${box.x},${box.y},${box.width},${box.height}`;
+    });
+  const before = await where();
+  const opened = await page.evaluate(() => {
+    const row = [...document.querySelectorAll(".stat-row[data-index]")].find(
+      (element) => element.offsetParent !== null && !element.classList.contains("empty"),
+    );
+    row?.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        shiftKey: true,
+        pointerType: "mouse",
+      }),
+    );
+    return row !== undefined;
+  });
+  await settle(page, 200);
+  const framed = await page.evaluate(() => ({
+    scoped: document.querySelector(".panel-range").classList.contains("scoped"),
+    caption: !document.querySelector(".paint-caption").hidden,
+    range: document.querySelector(".summary")?.textContent,
+  }));
+  if (!opened || !framed.scoped || !framed.caption) {
+    report("shift-pressing a statistics row did not open its category over the matrix");
+  } else {
+    const after = await where();
+    if (after !== before) report(`opening a category moved the matrix from ${before} to ${after}`);
+    const clear = await page.evaluate(() => {
+      const button = [...document.querySelectorAll(".panel-range .btn.quick")].find(
+        (candidate) => candidate.textContent === "Clear",
+      );
+      if (!button) return null;
+      const box = button.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    if (clear === null) {
+      report("the range panel has no Clear button to press");
+    } else {
+      await page.mouse.click(clear.x, clear.y);
+      await settle(page, 200);
+      const pressed = await page.evaluate(() => ({
+        scoped: document.querySelector(".panel-range").classList.contains("scoped"),
+        range: document.querySelector(".summary")?.textContent,
+      }));
+      if (pressed.scoped) report("a press on a faded control left the category open");
+      if (pressed.range !== framed.range) {
+        report(`a press on a faded Clear changed the range: ${framed.range} -> ${pressed.range}`);
+      }
+      if (!pressed.scoped && pressed.range === framed.range) {
+        console.log("  a category open: the matrix stays put, and a press on Clear only closes it");
+      }
+    }
+  }
+
   await page.close();
 });

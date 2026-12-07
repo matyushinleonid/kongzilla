@@ -198,6 +198,16 @@ export function comboClass(combo: number): number {
   return COMBO_CLASS[combo] ?? 0;
 }
 
+/**
+ * Which of the matrix's three regions a cell sits in: pairs down the diagonal,
+ * suited hands above it, offsuit below.
+ */
+export function classRegion(klass: number): "pair" | "suited" | "offsuit" {
+  const row = Math.floor(klass / 13);
+  const column = klass % 13;
+  return row === column ? "pair" : row < column ? "suited" : "offsuit";
+}
+
 /** Every combination that sits in one matrix cell. */
 export function classCombos(klass: number): number[] {
   const out: number[] = [];

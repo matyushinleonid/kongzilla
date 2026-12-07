@@ -238,3 +238,56 @@ describe("persistence", () => {
     expect(view(engine).street).toBe("flop");
   });
 });
+
+describe("painting several hands at once", () => {
+  test("is one call, and paints exactly the hands it is given", async () => {
+    const engine = await newEngine();
+    engine.setBoard("Kh 7h 2c");
+    engine.setRangeText("AQs,QJs");
+    engine.clearGroups();
+    const drawing = JSON.parse(engine.statCombos(statIndex("flushdraw"))) as Array<
+      [number, string, string]
+    >;
+    expect(drawing.map(([, name]) => name).sort()).toEqual(["AhQh", "QhJh"]);
+
+    engine.paintCombos(Uint16Array.from([drawing[0][0]]), "green");
+    expect(engine.comboColour(drawing[0][0])).toBe("green");
+    expect(engine.comboColour(drawing[1][0])).toBe("none");
+
+    engine.paintCombos(Uint16Array.from(drawing.map(([combo]) => combo)), "red");
+    expect(drawing.every(([combo]) => engine.comboColour(combo) === "red")).toBe(true);
+    expect(view(engine).marks[statIndex("flushdraw")]).toBe("red");
+
+    // A colour the palette does not have is no instruction at all.
+    engine.paintCombos(Uint16Array.from([drawing[0][0]]), "teal");
+    expect(engine.comboColour(drawing[0][0])).toBe("red");
+  });
+});
+
+describe("starting over", () => {
+  test("is exactly a new session, whatever was there", async () => {
+    const engine = await newEngine();
+    const fresh = engine.snapshot();
+    engine.setBoard("Kh 7h 2c");
+    engine.setDead("As");
+    engine.setRangeText("AQs,QJs");
+    engine.addSeat();
+    engine.setActive(2);
+    engine.setRangeText("22+");
+    engine.addHand("TdTs");
+    engine.setColour("green");
+    engine.paintStat(statIndex("top-pair"), "green");
+    engine.toggleStreetFilter(0);
+    expect(engine.snapshot()).not.toBe(fresh);
+
+    engine.reset();
+    expect(engine.snapshot()).toBe(fresh);
+    const after = view(engine);
+    expect(after.players).toHaveLength(2);
+    expect(after.players.every((player) => player.combos === 0)).toBe(true);
+    expect(after.board).toBe("");
+    expect(after.active).toBe(0);
+    expect(after.colour).toBe("blue");
+    expect(after.filtersEnabled).toBe(false);
+  });
+});

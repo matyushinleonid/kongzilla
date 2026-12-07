@@ -1,4 +1,4 @@
-.PHONY: help install run stop test check format build standalone wasm bench browser bench-web dist charts library ranking toolchain clean
+.PHONY: help install run stop test check format build standalone wasm bench browser crossbrowser bench-web dist charts library ranking toolchain clean
 
 # Cargo runs in an image with the pinned toolchain already in it, built by
 # `make toolchain` the first time anything needs it. The plain `rust:1.90`
@@ -22,6 +22,7 @@ help:
 	@echo "make format    reformat Rust and web sources"
 	@echo "make wasm      build the engine into web/wasm for a local toolchain"
 	@echo "make browser   check fit, feel, touch, colour and grip in a real browser"
+	@echo "make crossbrowser  the same app in Chrome, Firefox, Safari, two phones and a tablet (on demand)"
 	@echo "make toolchain build the cargo image (once; rerun to pick up a new toolchain)"
 	@echo "make bench-web what the engine costs in the browser"
 	@echo "make charts     re-read the solver screenshots into the preflop library"
@@ -90,6 +91,21 @@ browser: dist standalone
 	$(PUPPETEER) scripts/browser/theme.mjs
 	$(PUPPETEER) scripts/browser/controls.mjs
 	$(PUPPETEER) scripts/browser/standalone.mjs
+
+# The app in Chrome, Firefox and Safari on a laptop, and on an Android phone, an
+# iPhone and an iPad. On demand only - nothing else here or in CI runs it. It
+# wants a 4GB image of its own and a few minutes, and what it answers, whether
+# every engine behaves the same, is asked when something gives a reason to:
+# a bug one browser shows, a change to how presses are handled. The report,
+# with a picture of the page in each, lands in build/crossbrowser/report.
+# One engine: `make crossbrowser ARGS=--project=safari`.
+CROSSBROWSER = docker run --rm --init --shm-size=1g --user "$$(id -u):$$(id -g)" \
+	-v "$(CURDIR)":/app -v "$(CURDIR)/scripts/crossbrowser":/runner/suite:ro \
+	-w /runner -e HOME=/tmp kongzilla-crossbrowser
+
+crossbrowser: dist
+	docker build --quiet --tag kongzilla-crossbrowser scripts/crossbrowser
+	$(CROSSBROWSER) node_modules/.bin/playwright test --config suite/playwright.config.mjs $(ARGS)
 
 # What the engine costs in the browser rather than in Rust. Prints rather than
 # passes or fails: it is a number to know, and a number that moves with the

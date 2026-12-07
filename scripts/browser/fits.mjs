@@ -90,6 +90,78 @@ await drive("Fitting the screen", async ({ browser, report, url }) => {
     await settle(page, 150);
     await measure("the statistics panel opened up");
 
+    // Something to measure against, which is when the equity matrix carries
+    // its threshold - a row over the grid the views above never had.
+    await page.evaluate(() => document.querySelectorAll(".seat")[1].click());
+    await settle(page);
+    await page.evaluate(() => {
+      const box = document.querySelector(".notation");
+      box.dispatchEvent(new Event("focus"));
+      box.value = "88+, ATs+, AQo+";
+      box.dispatchEvent(new Event("blur"));
+    });
+    await settle(page);
+    await page.evaluate(() => document.querySelectorAll(".seat")[0].click());
+    await settle(page);
+    await page.evaluate(() =>
+      document.querySelector('.output-tab[data-tab="eq-matrix"]')?.click(),
+    );
+    await settle(page, 150);
+    if (!(await page.$(".eq-threshold-slider"))) {
+      report(`${screen.name}: no threshold over the equity matrix`);
+    }
+    await measure("the equity matrix with its threshold");
+    // And the slider keeps its size wherever it is set: the count beside it
+    // changes length as it moves, and a slider that resizes under the pointer
+    // jumps away from the hand dragging it.
+    const widths = await page.evaluate(() => {
+      const slider = document.querySelector(".eq-threshold-slider");
+      if (!slider) return [];
+      const seen = [0, 9, 37, 75, 100].map((value) => {
+        slider.value = String(value);
+        slider.dispatchEvent(new Event("input"));
+        return Math.round(slider.getBoundingClientRect().width);
+      });
+      slider.value = "0";
+      slider.dispatchEvent(new Event("input"));
+      return seen;
+    });
+    if (new Set(widths).size > 1) {
+      report(
+        `${screen.name}: the threshold slider changes width as it moves (${widths.join(", ")}px)`,
+      );
+    }
+
+    // A category open over the matrix: the strip under it at its fullest,
+    // region buttons and all. The strip never shrinks below two rows of chips,
+    // so where the range panel already fills the screen the page scrolls by
+    // that much - the bargain the workspace makes on purpose. What is checked
+    // is the weaker promise: nothing scrolls beyond what the range panel
+    // forces.
+    const measureOpen = measuring(page, report, screen.name, false);
+    const opened = await page.evaluate(() => {
+      const row = [...document.querySelectorAll(".stat-row[data-index]")].find(
+        (element) =>
+          element.offsetParent !== null && !element.classList.contains("empty"),
+      );
+      if (!row) return false;
+      row.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          shiftKey: true,
+          pointerType: "mouse",
+        }),
+      );
+      return true;
+    });
+    await settle(page, 150);
+    const scoped = await page.$(".matrix.scoped");
+    if (!opened || !scoped) {
+      report(`${screen.name}: no category opened over the matrix`);
+    }
+    await measureOpen("a category open over the matrix");
+
     await page.close();
   }
 

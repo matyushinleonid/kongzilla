@@ -28,6 +28,7 @@ import {
   revision,
   hoverBreakdown,
   mutate,
+  colourVar,
   markColour,
   peekStats,
   palette,
@@ -526,6 +527,9 @@ export function createStatsPanel(): { element: HTMLElement; render: () => void }
 
   const render = () => {
     const view = state();
+    // The open row is outlined in the colour being painted with, the same as
+    // the frame round the matrix it is open over.
+    panel.style.setProperty("--brush", colourVar(view.colour));
     // What the hand under the pointer is about, wherever the pointer is: the
     // matrix, the suit breakdown, or one of the equity views. Pointing at a
     // hand and pointing at a row are the same question asked from the two
@@ -999,7 +1003,10 @@ function createRow(index: number, label: string, band?: string): RowElements {
   // the row it started on: press a ticked row and it unticks, and so does every
   // row the pointer then crosses.
   const startPainting = (event: Event) => {
-    event.stopPropagation();
+    // Only the press is kept from the row: a finger starts painting on its
+    // release, and the window has to hear that release to put the brush down
+    // again, or the next marker a finger arrives at is painted on arrival.
+    if (event.type === "pointerdown") event.stopPropagation();
     const view = state();
     if (band !== undefined) {
       if (view.colour === "none") return;

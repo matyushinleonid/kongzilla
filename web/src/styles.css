@@ -1498,6 +1498,32 @@ body {
   gap: 6px;
 }
 
+/* The question before something that cannot be taken back: as narrow as the
+   save dialog, and its button in the colour of losing something. */
+.confirm-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 360px;
+  max-width: 100%;
+}
+
+.confirm-sheet .sheet-head {
+  margin-bottom: 0;
+}
+
+.confirm-body {
+  margin: 0;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.confirm-yes {
+  border-color: var(--bad);
+  color: var(--bad);
+  font-weight: 700;
+}
+
 /*
  * A chip whose chart is no longer what the chart says.
  *
@@ -2004,7 +2030,8 @@ body {
 }
 
 .stat-row.editing {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--brush, var(--accent));
+  outline-offset: -1px;
   border-radius: 3px;
 }
 
@@ -2400,6 +2427,132 @@ body.resizing {
 
 .combo-chip.paint-none {
   opacity: 0.55;
+}
+
+/* The three regions of the matrix, ahead of the chips so they never scroll away. */
+.region-chip {
+  padding: 2px 6px;
+  font-weight: 700;
+}
+
+.region-chip.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+/*
+ * A category open for painting.
+ *
+ * The heading, the matrix and the strip under it become one framed thing, in
+ * the colour a press will lay down, with a caption over the heading saying so.
+ * Everything that would change the range steps back and stops answering, so
+ * the one thing in the panel that is lit is the thing being painted with.
+ *
+ * Outlines and an overlay rather than borders and a line of their own: going
+ * in and out of this must not move the matrix by a pixel, or the cell under
+ * the pointer is a different cell by the time the press lands.
+ */
+.paint-frame {
+  border-radius: 5px;
+}
+
+.panel-range.scoped .paint-frame {
+  outline: 2px solid var(--brush, var(--accent));
+  outline-offset: 2px;
+}
+
+.panel-range .panel-head {
+  position: relative;
+}
+
+.paint-caption {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 1px;
+  background: var(--panel);
+  white-space: nowrap;
+}
+
+.paint-caption[hidden] {
+  display: none;
+}
+
+.paint-swatch {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--brush, var(--accent));
+}
+
+.paint-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.paint-safe {
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10px;
+  color: var(--ink-soft);
+  background: var(--panel-sunken);
+  border: 1px solid var(--line);
+}
+
+.paint-close {
+  flex: none;
+  padding: 1px 6px;
+}
+
+.panel-range.scoped .locked {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* The strip is the frame's lower part: one rule across, in the frame's colour,
+   rather than a box of its own inside it. Still sunken, so a row of chips cut
+   off at the bottom reads as more to scroll to rather than as a mistake. */
+.panel-range.scoped .edit-strip {
+  border: 0;
+  border-top: 1px solid var(--brush, var(--accent));
+  border-radius: 0 0 3px 3px;
+  margin-bottom: 0;
+}
+
+.matrix.scoped .cell:not(.member) {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Filled with its paint, and none of the range's own fills: in here every
+   hand is in the range, so the weight and the filter say nothing. */
+.matrix.scoped .cell.member {
+  background: var(--scope-fill);
+  border-color: var(--cell-edge-on);
+  color: var(--cell-ink-on);
+  cursor: cell;
+}
+
+.suit-popup.scoped .suit-cell.member {
+  background: var(--scope-fill);
+  border-color: var(--cell-edge-on);
+}
+
+.suit-popup.scoped .suit-cell.grouped::after {
+  display: none;
+}
+
+.suit-popup.scoped .suit-cell.outside {
+  opacity: 0.3;
+  cursor: default;
 }
 
 /* A painted chip wears its colour along the foot, like a cell does. */
@@ -2868,6 +3021,63 @@ body.resizing {
 .eq-cell.on {
   background: color-mix(in srgb, var(--good) calc(var(--equity) * 100%), var(--bad));
   border-color: var(--cell-edge-on);
+}
+
+/*
+ * Held to an equity: the part of the hand that clears the line keeps its
+ * colour - what that part is worth - filled from the bottom the way the range
+ * matrix fills a weight, and the rest goes back to the ground. The edge keeps
+ * the colour of the whole hand, so a hand none of which clears is still
+ * visibly a hand in the range rather than an empty cell.
+ */
+.eq-cell.on.cut {
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--good) calc(var(--kept-equity) * 100%), var(--bad)) 0 var(--kept),
+    var(--cell-empty) var(--kept) 100%
+  );
+  border-color: color-mix(in srgb, var(--good) calc(var(--equity) * 100%), var(--bad));
+}
+
+/* Mostly ground, so the writing goes back to the ground's ink. */
+.eq-cell.on.faint .eq-name,
+.eq-cell.on.faint .eq-value {
+  color: var(--cell-ink);
+}
+
+/*
+ * The threshold, on a grid rather than a wrapping row: the count under it
+ * changes length as the slider moves, and in a row that wraps, a shorter count
+ * pulled itself up beside the slider and squeezed it to a third of its width -
+ * under the pointer, in the middle of a drag. Here the count has a line of its
+ * own and the slider keeps its width whatever it says.
+ */
+.eq-threshold {
+  display: grid;
+  grid-template-columns: auto minmax(60px, 1fr) 3.2em;
+  align-items: center;
+  column-gap: 6px;
+  margin-bottom: 4px;
+}
+
+.eq-threshold-slider {
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.eq-threshold-value {
+  text-align: right;
+}
+
+.eq-threshold-kept {
+  grid-column: 2 / -1;
+  text-align: right;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The hand, named where the range matrix names it. */

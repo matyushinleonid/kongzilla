@@ -1233,6 +1233,23 @@ impl Session {
         self.active_mut().groups = groups;
     }
 
+    /// Paints several hands as one change.
+    ///
+    /// What a press on the matrix does while a category is open: the hands of
+    /// that cell the category holds, all at once. An empty list paints nothing,
+    /// and so does not take the seat's painting over from the default either.
+    pub fn paint_combos(&mut self, combos: &[Combo], colour: Colour) {
+        if !self.editable() || combos.is_empty() {
+            return;
+        }
+        self.active_mut().painted = true;
+        let mut groups = std::mem::take(&mut self.active_mut().groups);
+        for combo in combos {
+            groups.set(*combo, colour, &self.cache);
+        }
+        self.active_mut().groups = groups;
+    }
+
     /// The colour of one hand.
     pub fn combo_colour(&self, combo: Combo) -> Colour {
         self.active().groups.get(combo, &self.cache)
@@ -3524,6 +3541,79 @@ mod tests {
         assert_eq!(session.mark(StatId::FLUSH_DRAW).key(), "mixed");
         session.clear_groups();
         assert_eq!(session.mark(StatId::FLUSH_DRAW).key(), "none");
+    }
+
+    #[test]
+    fn painting_several_hands_at_once_is_painting_each_of_them() {
+        let range = "AQs,QJs,JTs,AQo";
+        let drawing = |session: &Session| -> Vec<Combo> {
+            session
+                .stats()
+                .live()
+                .iter()
+                .filter(|combo| {
+                    session.active().range.get(*combo) > 0.0
+                        && session.stats().mask(*combo).has(StatId::FLUSH_DRAW)
+                })
+                .collect()
+        };
+
+        let mut batch = session_on("Kh 7h 2c", range);
+        let mut single = session_on("Kh 7h 2c", range);
+        let hands = drawing(&batch);
+        assert_eq!(hands.len(), 3, "one flushdraw per suited class");
+
+        batch.paint_combos(&hands[..2], 3);
+        for combo in &hands[..2] {
+            single.paint_combo(*combo, 3);
+        }
+        for combo in batch.stats().live().iter() {
+            assert_eq!(
+                batch.combo_colour(combo),
+                single.combo_colour(combo),
+                "{combo}"
+            );
+        }
+        assert_eq!(batch.mark(StatId::FLUSH_DRAW).key(), "mixed");
+        assert_eq!(batch.combo_colour(hands[2]), DEFAULT_COLOUR);
+
+        // The rest of them, and the category is of one mind again.
+        batch.paint_combos(&hands[2..], 3);
+        assert!(hands.iter().all(|combo| batch.combo_colour(*combo) == 3));
+        assert_eq!(batch.mark(StatId::FLUSH_DRAW).key(), "red");
+
+        // Taking them out is the same call with no colour.
+        batch.paint_combos(&hands, crate::groups::NONE);
+        assert!(hands
+            .iter()
+            .all(|combo| batch.combo_colour(*combo) == crate::groups::NONE));
+    }
+
+    #[test]
+    fn painting_no_hands_leaves_the_default_painting_following_the_board() {
+        let mut session = session_on("Kh 7h 2c", "AKo,77,QJs");
+        session.paint_combos(&[], 2);
+        assert!(!session.active().painted);
+
+        // The default is still the session's, so a new board repaints it.
+        session.set_board_text("Qd 7h 2c").unwrap();
+        assert_eq!(session.mark(StatId::TOP_PAIR).key(), "blue");
+        let jack = Combo::parse("QhJh").unwrap();
+        assert_eq!(session.combo_colour(jack), DEFAULT_COLOUR);
+    }
+
+    #[test]
+    fn a_dealt_hand_has_nothing_to_paint_in_bulk_either() {
+        let mut session = session_on("Kh 7h 2c", "AQs");
+        let hand = Combo::parse("AhQh").unwrap();
+        let seat = session.add_hand(hand).expect("room at the table");
+        session.set_active(seat);
+        let before = (session.combo_colour(hand), session.active().painted);
+        session.paint_combos(&[hand], 4);
+        assert_eq!(
+            (session.combo_colour(hand), session.active().painted),
+            before
+        );
     }
 
     #[test]
